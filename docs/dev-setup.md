@@ -111,7 +111,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8001
 ```bash
 cd /mnt/hgfs/omni-butler/backend
 source /root/omni-venv/bin/activate
-celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance -l info
+celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance,loop -l info
 ```
 
 ```bash

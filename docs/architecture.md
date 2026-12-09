@@ -166,7 +166,7 @@ Redis 是可以丢掉的加速和协调层，不是业务数据的来源。连�
 | 角色 | 方案 B 命令 | 队列 |
 | --- | --- | --- |
 | API | `uvicorn app.main:app --host 0.0.0.0 --port 8001` | 只投递 |
-| Worker | `celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance -l info` | `ingest` 入库，`maintenance` 回收超时 |
+| Worker | `celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance,loop -l info` | `ingest` 入库，`maintenance` 回收超时，`loop` 执行任务 |
 | Beat（只开一个） | `celery -A app.tasks.celery_app:celery_app beat -l info` | 默认每 5 分钟扫卡住的 pending / processing |
 
 `CELERY_BROKER_URL` 空着就用 `REDIS_URL`。确认晚、一次只预取 1 个，入库硬超时默认 1800 秒（`CELERY_INGEST_TIME_LIMIT`）。投递失败会把文档标成 `failed`，页面上可以点重新解析。pytest 设 `CELERY_TASK_ALWAYS_EAGER=true`，不连真实队列。

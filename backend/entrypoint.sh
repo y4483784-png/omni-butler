@@ -16,7 +16,7 @@ fi
 
 MODE="${MODE:-api}"
 if [ "$MODE" = "worker" ]; then
-  exec celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance -l info
+  exec celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance,loop -l info
 fi
 if [ "$MODE" = "beat" ]; then
   exec celery -A app.tasks.celery_app:celery_app beat -l info

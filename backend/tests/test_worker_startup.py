@@ -1,5 +1,3 @@
-"""Product jobs must land on a queue the started worker consumes."""
-
 from __future__ import annotations
 
 import re
