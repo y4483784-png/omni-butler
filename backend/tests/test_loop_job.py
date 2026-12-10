@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import uuid4
@@ -871,3 +872,30 @@ def test_a_saved_web_result_is_not_searched_again(monkeypatch):
     assert posts == ["client", "https://llm.example/v1/tools/search"]
     assert len(sent) == 2
     assert _job(session_id).status == "completed"
+
+
+_PROVIDER_NAME = re.compile(r"^[a-zA-Z0-9_-]+$")
+
+
+def test_job_tools_names_match_the_provider_pattern():
+    constitution = load_constitution()
+    allow = (
+        "kb",
+        "web",
+        "web_fetch",
+        "calendar",
+        "sandbox",
+        "mail_send",
+        "errand_place",
+        "desktop_open",
+        "desktop_run",
+    )
+    forbid = ("kb", "calendar", "sandbox", "mail_send", "errand_place", "desktop_open", "desktop_run")
+    for constraint, required in (("allow", allow), ("forbid", forbid)):
+        names = [
+            item["function"]["name"]
+            for item in job_tools(constitution=constitution, web_constraint=constraint)
+        ]
+        assert [name for name in names if _PROVIDER_NAME.fullmatch(name) is None] == []
+        for name in required:
+            assert name in names

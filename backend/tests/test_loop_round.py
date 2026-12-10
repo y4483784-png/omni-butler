@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from unittest.mock import patch
 from uuid import uuid4
@@ -614,3 +615,49 @@ def test_open_cards_waits_until_reads_are_terminal():
     assert open_cards(db, hold=hold, step_id=step.id) == ()
     assert _job(db, turn.id).status == "running"
     assert db.query(ScheduleConfirmClaim).filter(ScheduleConfirmClaim.user_id == hold.user_id).count() == 0
+
+
+def test_a_safe_mail_name_stores_the_dotted_action_and_replays_safe():
+    db, hold, turn = _held()
+    save_turn(
+        db,
+        hold=hold,
+        turn=_model(
+            ToolCallSpec("call-b", "errand_place", "{}"),
+            ToolCallSpec("call-c", "desktop_open", "{}"),
+            ToolCallSpec("call-d", "desktop_run", "{}"),
+        ),
+    )
+    assert [row.name for row in _call_rows(db, _steps(db, turn.id)[0].id)] == [
+        "errand.place",
+        "desktop.open",
+        "desktop.run",
+    ]
+    raw = _mail("Hello")
+    save_turn(db, hold=hold, turn=_model(ToolCallSpec("call-a", "mail_send", json.dumps(raw))))
+    mail_step = _steps(db, turn.id)[1]
+    assert _call_rows(db, mail_step.id)[0].name == "mail.send"
+    tokens = open_cards(db, hold=hold, step_id=mail_step.id)
+    assert len(tokens) == 1
+    card = json.loads(
+        db.query(Message)
+        .filter(Message.session_id == turn.session_id, Message.schedule_card != "")
+        .one()
+        .schedule_card
+    )
+    assert card["action"] == "mail.send"
+    assert db.get(ScheduleConfirmClaim, tokens[0]).action == "mail.send"
+    confirm_call(db, user_id=hold.user_id, token=tokens[0], outcome="confirm", raw=raw)
+    assert _steps(db, turn.id)[1].phase == "results_ready"
+    from app.tasks.job import _transcript
+
+    messages = _transcript(db, _job(db, turn.id), ())
+    replayed = [
+        call["function"]["name"]
+        for message in messages
+        if message.get("role") == "assistant"
+        for call in message.get("tool_calls") or []
+    ]
+    assert replayed == ["mail_send"]
+    assert re.fullmatch(r"^[a-zA-Z0-9_-]+$", replayed[0])
+    assert _call_rows(db, mail_step.id)[0].name == "mail.send"
