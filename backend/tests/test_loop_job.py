@@ -292,7 +292,7 @@ def test_forbid_omits_search_and_denies_it_again():
         _deliver(user_id, session_id, "look", "forbid")
     assert "web" not in seen[0]
     assert "web_fetch" not in seen[0]
-    assert "mail.send" in seen[0]
+    assert "mail_send" in seen[0]
     row = _calls(_job(session_id).id)[0]
     assert row.state == "rejected"
     assert row.result == WEB_DENIAL
@@ -303,10 +303,10 @@ def test_forbid_omits_search_and_denies_it_again():
         "web_fetch",
         "calendar",
         "sandbox",
-        "mail.send",
-        "errand.place",
-        "desktop.open",
-        "desktop.run",
+        "mail_send",
+        "errand_place",
+        "desktop_open",
+        "desktop_run",
     ]
     by_name = {item["function"]["name"]: item["function"]["parameters"] for item in listed}
     assert by_name["kb"] == {"type": "object"}
