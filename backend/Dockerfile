@@ -28,7 +28,7 @@ RUN pip install --no-cache-dir -r /app/requirements.txt \
         'if [ -n "${SANDBOX_TMP_DIR:-}" ]; then mkdir -p "$SANDBOX_TMP_DIR"; fi' \
         'if [ "$#" -gt 0 ]; then exec "$@"; fi' \
         'MODE="${MODE:-api}"' \
-        'if [ "$MODE" = "worker" ]; then exec celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance -l info; fi' \
+        'if [ "$MODE" = "worker" ]; then exec celery -A app.tasks.celery_app:celery_app worker -Q ingest,maintenance,loop -l info; fi' \
         'if [ "$MODE" = "beat" ]; then exec celery -A app.tasks.celery_app:celery_app beat -l info; fi' \
         'if [ "$MODE" = "sandbox" ]; then exec uvicorn app.sandbox.server:app --host 0.0.0.0 --port 8002; fi' \
         'exec uvicorn app.main:app --host 0.0.0.0 --port 8001' \

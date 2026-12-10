@@ -3141,6 +3141,7 @@ def test_update_preview_merges_google_and_survives_list_failure(
         monkeypatch.setattr(
             "app.agents.tools.calendar_tool.apply_update_times", _apply, raising=False
         )
+        _freeze_tool_now(monkeypatch, datetime(2026, 12, 2, 8, 0))
         preview = execute_calendar(
             ToolContext(db=db, message="把已同步会改到三点半", history=[], user_id=user_id)
         )

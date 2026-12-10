@@ -552,9 +552,8 @@ def test_worker_queue_does_not_consume_the_default_backlog():
     assert "default" not in worker_queues(consume_loop=True)
     entry = Path(__file__).resolve().parents[1] / "entrypoint.sh"
     text = entry.read_text(encoding="utf-8")
-    assert "-Q ingest,maintenance" in text
+    assert f"-Q {','.join(worker_queues(consume_loop=True))}" in text
     assert "default" not in text
-    assert "loop" not in text
     compose = Path(__file__).resolve().parents[2] / "docker-compose.yml"
     assert "loop" not in compose.read_text(encoding="utf-8")
 
