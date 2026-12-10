@@ -38,6 +38,23 @@ _SECRET_KEYS = frozenset(
     }
 )
 CONFIRM_ONLY = ("mail.send", "errand.place", "desktop.open", "desktop.run")
+_MODEL_TOOL_NAMES = {
+    "mail.send": "mail_send",
+    "errand.place": "errand_place",
+    "desktop.open": "desktop_open",
+    "desktop.run": "desktop_run",
+}
+_INTERNAL_TOOL_NAMES = {safe: internal for internal, safe in _MODEL_TOOL_NAMES.items()}
+
+
+def model_tool_name(name: str) -> str:
+    return _MODEL_TOOL_NAMES.get(name, name)
+
+
+def internal_tool_name(name: str) -> str:
+    return _INTERNAL_TOOL_NAMES.get(name, name)
+
+
 _LOOKUP_WRITES = frozenset({*CONFIRM_ONLY, "calendar"})
 _CALENDAR_WRITES = frozenset(
     {
@@ -250,7 +267,7 @@ def job_tools(*, constitution: dict, web_constraint: str) -> list[dict]:
             {
                 "type": "function",
                 "function": {
-                    "name": name,
+                    "name": model_tool_name(name),
                     "description": description,
                     "parameters": parameters,
                 },
@@ -304,6 +321,10 @@ def save_turn(
         return existing
     if not turn.tool_calls:
         return _save_final(db, job=job, hold=hold, turn=turn, message_id=message_id)
+    turn = replace(
+        turn,
+        tool_calls=tuple(replace(spec, name=internal_tool_name(spec.name)) for spec in turn.tool_calls),
+    )
     try:
         stored = _stored_calls(turn, int(hold.intent_version))
         seq = _next_seq(db, job.id)

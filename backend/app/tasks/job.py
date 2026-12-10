@@ -473,7 +473,7 @@ def _request(db, job: TaskRun, hold, pulse: "_HoldPulse"):
 
 
 def _transcript(db, job: TaskRun, blocks) -> list[dict]:
-    from app.services.loop_round import Phase, stored_reasoning
+    from app.services.loop_round import Phase, model_tool_name, stored_reasoning
 
     goal = job.goal or ""
     if blocks:
@@ -506,7 +506,7 @@ def _transcript(db, job: TaskRun, blocks) -> list[dict]:
                     {
                         "id": call.tool_call_id,
                         "type": "function",
-                        "function": {"name": call.name, "arguments": call.arguments or "{}"},
+                        "function": {"name": model_tool_name(call.name), "arguments": call.arguments or "{}"},
                     }
                     for call in calls
                 ],
