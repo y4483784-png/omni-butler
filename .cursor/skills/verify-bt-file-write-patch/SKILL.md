@@ -51,7 +51,8 @@ The check fails closed when these anchors move:
 Update `FileWritePatch.tla` only after the behavior those anchors name has actually changed. Then move the line below.
 
 Coverage: `desktop/tool_worker.py` `execute_confirmed` and `parse_confirm`; `desktop/path_guard.py` `refusal`; `desktop/preload.js` worker click; `desktop/main.js` `desktop-confirm`; `backend/app/agents/tools/registry.py` `_install_write_rows`.
-Sync commit: `pending`
+
+Confirmed at `d8b7a74799e42c823c3845f831fcdc2a321cec16`. The commit that records this line does not change the checked code.
 
 ## Keep it current
 
