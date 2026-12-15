@@ -47,6 +47,8 @@ _ALLOW = (
     "errand_place",
     "desktop_open",
     "desktop_run",
+    "read_file",
+    "search_files",
 )
 _HANDOFF = '{"error": "handoff is only available to a running subagent with a live parent; you are not one."}'
 
@@ -96,8 +98,19 @@ def test_one_table_lists_the_same_tools():
         "errand.place",
         "desktop.open",
         "desktop.run",
+        "read_file",
+        "search_files",
     ]
     for name in BASIC_TOOLS:
+        if name in {"read_file", "search_files"}:
+            row = get_row(name)
+            assert row is not None
+            assert row.confirm == "never"
+            assert row.effect == "read"
+            assert row.runner == "package"
+            assert row.device_bound is True
+            assert row.visibility == "always"
+            continue
         assert get_row(name) is None
     by_name = {
         item["function"]["name"]: item["function"]["parameters"]
@@ -127,7 +140,7 @@ def test_a_deferred_row_turns_the_bridge_on_without_hiding_the_table():
     try:
         assert deferred_count() == 1
         names = _names("allow")
-        assert names[:9] == list(_ALLOW)
+        assert names[: len(_ALLOW)] == list(_ALLOW)
         assert names[-3:] == ["tool_search", "tool_describe", "tool_call"]
         assert "plugin_probe" not in names
         for name in BASIC_TOOLS:
@@ -369,3 +382,57 @@ print("smoke-ok")
     )
     assert completed.returncode == 0, completed.stderr
     assert "smoke-ok" in completed.stdout
+
+
+def test_slice3_modules_import_in_a_clean_process(tmp_path):
+    vendor = ROOT / "packages" / "hermes_basic_tools" / "vendor"
+    shims = ROOT / "packages" / "hermes_basic_tools" / "shims"
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    (folder / "notes.txt").write_text("alpha\nomega\n", encoding="utf-8")
+    script = r"""
+import importlib
+import os
+from pathlib import Path
+
+roots = [Path(item) for item in os.environ["PYTHONPATH"].split(os.pathsep) if item]
+names = []
+for root in roots:
+    for path in root.rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        rel = path.relative_to(root).with_suffix("")
+        parts = list(rel.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        if parts:
+            names.append(".".join(parts))
+failed = []
+for name in sorted(set(names)):
+    try:
+        importlib.import_module(name)
+    except Exception as exc:
+        failed.append(f"{name}: {type(exc).__name__}: {exc}")
+if failed:
+    raise SystemExit("\n".join(failed))
+from tools.file_tools import read_file_tool, search_tool
+folder = os.environ["SLICE3_DIR"]
+body = read_file_tool(str(Path(folder) / "notes.txt"), task_id="slice3")
+found = search_tool("alpha", path=folder, task_id="slice3")
+assert "alpha" in body and "alpha" in found, (body, found)
+print("slice3-smoke-ok")
+"""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join((str(vendor), str(shims)))
+    env["SLICE3_DIR"] = str(folder)
+    env.pop("PYTHONSAFEPATH", None)
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr + completed.stdout
+    assert "slice3-smoke-ok" in completed.stdout

@@ -1,0 +1,57 @@
+---
+title: "Read a file on this desktop"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Ask
+    lg1: Pickup
+    lg2: Read
+    lg3: Result
+    lg4: Aside
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: The model asks for a file
+  s1: Waiting for this desktop
+  s2: No desktop is registered
+  s3: This desktop claimed the read
+  s4: This desktop reads the file
+  s5: The desktop crashed during the read
+  s6: The path is outside the allowlist
+  s7: The model sees the refusal
+  s8: This desktop reads the file once more
+  s9: The model sees the file
+  s10: The desktop crashed again
+  s11: The output was lost
+  s12: The model sees the lost output
+  [*] --> s0
+  s0 --> s2: no desktop is registered
+  s0 --> s1: leave the read for this desktop
+  s1 --> s3: this desktop picks up the read
+  s3 --> s4: this desktop starts the read
+  s4 --> s5: the desktop crashes during the read
+  s4 --> s6: the path is outside the allowlist
+  s5 --> s8: read the file once more
+  s4 --> s9: this desktop stores the file text
+  s6 --> s7: the model keeps the refusal
+  s8 --> s10: the desktop crashes again
+  s8 --> s6: the path is outside the allowlist
+  s10 --> s11: report the output lost
+  s8 --> s9: this desktop stores the file text
+  s11 --> s12: the model keeps the lost output
+  class s0 blue
+  class s1 teal
+  class s2 orange
+  class s3 teal
+  class s4 yellow
+  class s5 orange
+  class s6 orange
+  class s7 tan
+  class s8 yellow
+  class s9 tan
+  class s10 orange
+  class s11 orange
+  class s12 tan
