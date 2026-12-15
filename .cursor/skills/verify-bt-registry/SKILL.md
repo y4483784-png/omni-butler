@@ -56,6 +56,6 @@ The model is one call. The kind is `read`, `confirm`, `invalid`, or `refused`. `
 
 The anchors were confirmed at the commit recorded below. Move the confirmation forward only after reading `job_tools`, `bridge_tool_defs`, `dispatch_refusal`, `needs_confirm`, `record_dispatch_result`, the `SAVE_RESULT` edge, `_one_pass`, and `_local_actions`, and seeing that the model still describes them. If bridge names are listed while `deferred_count` is 0, if `claim_call` or `begin_read` runs before a refusal is stored, if `needs_confirm` calls `execute`, or if a `confirm="never"` server row reaches `check_tool_args`, the checker exits 2. That is drift, not a passing run.
 
-Confirmed at: pending
+Confirmed at `41f924f2a5d7fc0fd8bbaa180c3f01d3bdd9fa93`. The commit that records this line does not change the checked code.
 
 For a later edit that did not recheck the model, read `/maintain-formal-verification-skill`.
