@@ -75,6 +75,8 @@ def test_file_state_survives_a_new_process(tmp_path: Path) -> None:
     target = tmp_path / "notes.txt"
     state = tmp_path / "state"
     _fresh(target, "alpha\n")
+    from tools.file_tools_read_tracking import import_tracker
+    import_tracker("task-9", {})
     read_file_tool(str(target), task_id="task-9")
     save_file_state(state, "task-9")
     env = os.environ.copy()
