@@ -66,7 +66,7 @@ def anchors() -> None:
     require("is_package_tool(action)" in parts, "write_parts does not ask the table for a package tool")
     require("device_id" in parts, "write_parts omits device_id for a package tool")
 
-    perform = between(read("desktop/executor.py"), "def perform(", "def open_with_xdg")
+    perform = between(read("desktop/executor.py"), "def perform(", "def run_argv")
     kind_at = perform.find('license.get("kind") != "armed"')
     device_at = perform.find('license.get("device_id") != enrolled_device_id')
     require(kind_at >= 0 and device_at > kind_at, "perform does not guard the armed kind and the device")

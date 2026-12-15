@@ -247,8 +247,8 @@ def test_legacy_desktop_still_requires_its_device(probes) -> None:
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
-        missing = SimpleNamespace(name="desktop.open", claim_token="", arguments="{}")
-        assert legacy_desktop("desktop.open")
+        missing = SimpleNamespace(name="desktop.run", claim_token="", arguments="{}")
+        assert legacy_desktop("desktop.run")
         assert _reject_uninvoked(db, missing, user_id) == "缺少设备，未打开。"
         named = SimpleNamespace(
             name="desktop.run",
@@ -645,7 +645,7 @@ def test_commit_package_rejects_a_legacy_name(probes) -> None:
                 db,
                 user_id=user_id,
                 token="tok",
-                action="desktop.open",
+                action="desktop.run",
                 fingerprint="abc",
                 device_id=device_id,
                 proof=proof,

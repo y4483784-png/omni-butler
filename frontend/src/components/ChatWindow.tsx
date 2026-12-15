@@ -384,7 +384,7 @@ function MessageRow({
                 data-summary={m.scheduleCard.summary ?? ""}
                 data-local-target={m.scheduleCard.local_target ?? ""}
                 data-local-args={JSON.stringify(m.scheduleCard.local_args ?? [])}
-                data-device-id={String(m.scheduleCard.device_id ?? "")}
+                data-device-id={typeof m.scheduleCard.device_id === "number" ? String(m.scheduleCard.device_id) : undefined}
               >
                 {m.scheduleCard.summary
                   ? m.scheduleCard.summary

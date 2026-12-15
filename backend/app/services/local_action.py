@@ -37,16 +37,15 @@ from app.services.schedule_confirm import (
 from app.services.task_run import UnownedSession, insert_card_action
 
 def _local_actions() -> tuple[str, ...]:
-    from app.agents.tools.registry import package_action_names
+    from app.agents.tools.registry import legacy_desktop, package_action_names
 
-    return package_action_names()
+    return tuple(name for name in package_action_names() if legacy_desktop(name))
 
 
 LOCAL_ACTIONS = _local_actions()
 
 _DENIAL = local_tool_denial(local=True, surface=ServerSurface.WEB) or ""
 _SENTENCE = {
-    "desktop.open": "请确认后才会打开。",
     "desktop.run": "请确认后才会运行。",
 }
 
@@ -107,12 +106,7 @@ def parse_local_action(
     target = str(local_target or "").strip()
     if not target:
         raise LocalClosed(422, "缺少本地目标")
-    args = _args(local_args)
-    if name == "desktop.open":
-        if args:
-            raise LocalClosed(422, "打开文件不接受参数")
-        return LocalAction(name, device_id, target, ())
-    return LocalAction(name, device_id, target, args)
+    return LocalAction(name, device_id, target, _args(local_args))
 
 
 _RESULT_CAP = 128 * 1024
@@ -278,7 +272,30 @@ def _stored_arguments(claim: ScheduleConfirmClaim) -> dict:
     return arguments if isinstance(arguments, dict) else {}
 
 
-def _package_license(kind: str, request_id: str, action: str, device_id: int, label: str, arguments: dict) -> dict:
+def _bound_call(db: Session, token: str) -> tuple[int | None, str]:
+    call = (
+        db.query(ToolCall)
+        .filter(ToolCall.claim_token == token)
+        .order_by(ToolCall.id.asc())
+        .first()
+    )
+    if call is None:
+        return None, ""
+    step = db.get(TaskStep, call.task_step_id)
+    task_id = None if step is None else int(step.task_run_id)
+    return task_id, str(call.tool_call_id or "")
+
+
+def _package_license(
+    kind: str,
+    request_id: str,
+    action: str,
+    device_id: int,
+    label: str,
+    arguments: dict,
+    task_run_id: int | None,
+    tool_call_id: str,
+) -> dict:
     return {
         "kind": kind,
         "request_id": request_id,
@@ -286,6 +303,8 @@ def _package_license(kind: str, request_id: str, action: str, device_id: int, la
         "device_label": label,
         "action": action,
         "arguments": arguments,
+        "task_run_id": task_run_id,
+        "tool_call_id": tool_call_id,
     }
 
 
@@ -325,6 +344,7 @@ def commit_package(
         db.rollback()
         raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
     arguments = _stored_arguments(claim)
+    task_run_id, tool_call_id = _bound_call(db, key)
     marker = (claim.remote_request_id or "").strip()
     if claim.status in {"written", "unknown"}:
         if claim.device_id != device_id:
@@ -332,7 +352,7 @@ def commit_package(
             raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
         kind = "finished" if claim.status == "written" else "already_armed"
         db.rollback()
-        return _package_license(kind, marker, action, device_id, label, arguments)
+        return _package_license(kind, marker, action, device_id, label, arguments, task_run_id, tool_call_id)
     try:
         consume_schedule_claim(db, user_id, key, action=action, raw=json.loads(claim.payload_json or "{}"))
     except ScheduleConfirmClosed as exc:
@@ -347,7 +367,17 @@ def commit_package(
     armed = "" if stored is None else (stored.remote_request_id or "").strip()
     if armed != request_id or stored is None or stored.device_id != device_id:
         raise LocalClosed(409, CONFIRM_DETAIL["unknown"])
-    return _package_license("armed", armed, action, device_id, label, _stored_arguments(stored))
+    task_run_id, tool_call_id = _bound_call(db, key)
+    return _package_license(
+        "armed",
+        armed,
+        action,
+        device_id,
+        label,
+        _stored_arguments(stored),
+        task_run_id,
+        tool_call_id,
+    )
 
 
 def finish_package(

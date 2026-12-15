@@ -3,7 +3,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { LOCAL_ACTIONS } = require("./actions");
+const { LOCAL_ACTIONS, WORKER_CONFIRM_ACTIONS } = require("./actions");
 
 const API = process.env.DESKTOP_API_URL || "http://127.0.0.1:8001";
 const SESSION_COOKIE = "omni_session";
@@ -174,7 +174,73 @@ ipcMain.handle("desktop-propose", async (_event, action) => {
   }
 });
 
+function parseConfirm(offer) {
+  if (!offer || typeof offer !== "object") return null;
+  if (!WORKER_CONFIRM_ACTIONS.includes(offer.action)) return null;
+  if (typeof offer.confirm_token !== "string" || !offer.confirm_token.trim()) return null;
+  if (typeof offer.fingerprint !== "string" || !offer.fingerprint.trim()) return null;
+  return {
+    confirm_token: offer.confirm_token.trim(),
+    action: offer.action,
+    fingerprint: offer.fingerprint.trim(),
+  };
+}
+
+const pendingConfirms = new Map();
+
+function settlePending(child, body) {
+  for (const [token, wait] of pendingConfirms) {
+    if (wait.child !== child) continue;
+    pendingConfirms.delete(token);
+    wait.resolve(body);
+  }
+}
+
+function attachWorkerStdout(child) {
+  let buf = "";
+  child.stdout.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let nl = buf.indexOf("\n");
+    while (nl >= 0) {
+      const line = buf.slice(0, nl);
+      buf = buf.slice(nl + 1);
+      nl = buf.indexOf("\n");
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!msg || typeof msg.confirm_token !== "string") continue;
+      const wait = pendingConfirms.get(msg.confirm_token);
+      if (!wait || wait.child !== child) continue;
+      pendingConfirms.delete(msg.confirm_token);
+      wait.resolve({ ok: msg.ok === true, kind: msg.kind || "" });
+    }
+  });
+  child.stderr.on("data", (chunk) => {
+    process.stderr.write(chunk);
+  });
+}
+
+function confirmViaWorker(offer) {
+  const child = toolWorker;
+  if (!child || !child.stdin || !child.stdin.writable) return Promise.resolve({ ok: false });
+  return new Promise((resolve) => {
+    pendingConfirms.set(offer.confirm_token, { child, resolve });
+    child.stdin.write(`${JSON.stringify(offer)}\n`);
+  });
+}
+
 ipcMain.handle("desktop-confirm", async (_event, offer) => {
+  const parsed = parseConfirm(offer);
+  if (parsed) {
+    if (!toolWorker) {
+      await enrollIfNeeded();
+      startToolWorker(await cookieHeader());
+    }
+    return confirmViaWorker(parsed);
+  }
   if (!offer || !LOCAL_ACTIONS.includes(offer.action)) return { ok: false };
   const result = await runPackage(["confirm"], await cookieHeader(), JSON.stringify(offer));
   return { ok: result.code === 0 };
@@ -197,15 +263,18 @@ function startToolWorker(cookie) {
       DESKTOP_API_URL: API,
       DESKTOP_COOKIE: cookie || "",
     },
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ["pipe", "pipe", "pipe"],
     shell: false,
   });
   toolWorker = child;
+  attachWorkerStdout(child);
   child.on("exit", () => {
+    settlePending(child, { ok: false });
     if (toolWorker === child) toolWorker = null;
     if (!workerStopped) setTimeout(() => startToolWorker(cookie), 2000);
   });
   child.on("error", () => {
+    settlePending(child, { ok: false });
     if (toolWorker === child) toolWorker = null;
   });
 }
@@ -223,7 +292,10 @@ app.whenReady().then(() => {
 });
 app.on("before-quit", () => {
   workerStopped = true;
-  if (toolWorker) toolWorker.kill();
+  if (toolWorker) {
+    if (toolWorker.stdin) toolWorker.stdin.end();
+    toolWorker.kill();
+  }
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

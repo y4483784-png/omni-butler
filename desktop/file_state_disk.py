@@ -28,6 +28,8 @@ def _encode(value: Any) -> Any:
         return {"__set__": [_encode(item) for item in sorted(value, key=repr)]}
     if isinstance(value, tuple):
         return {"__tuple__": [_encode(item) for item in value]}
+    if isinstance(value, bytes):
+        return {"__bytes__": value.hex()}
     if isinstance(value, list):
         return [_encode(item) for item in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
@@ -49,6 +51,8 @@ def _decode(value: Any) -> Any:
             return {_decode(item) for item in value["__set__"]}
         if set(value) == {"__tuple__"}:
             return tuple(_decode(item) for item in value["__tuple__"])
+        if set(value) == {"__bytes__"}:
+            return bytes.fromhex(str(value["__bytes__"]))
         return {_decode_key(str(key)): _decode(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_decode(item) for item in value]

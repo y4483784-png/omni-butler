@@ -87,7 +87,7 @@ def _device_seven(user_id: int) -> str:
 
 
 def _action(path: str = PATH) -> LocalAction:
-    return LocalAction("desktop.open", 7, path, ())
+    return LocalAction("desktop.run", 7, path, ())
 
 
 def _open_job(user_id: int, session_id: int, path: str = PATH) -> tuple[int, int, str]:
@@ -120,7 +120,7 @@ def _open_job(user_id: int, session_id: int, path: str = PATH) -> tuple[int, int
             turn=ModelTurn(
                 "",
                 "",
-                (ToolCallSpec("call-open", "desktop.open", json.dumps(raw)),),
+                (ToolCallSpec("call-open", "desktop.run", json.dumps(raw)),),
                 "tool_calls",
             ),
         )
@@ -193,7 +193,7 @@ def test_a_job_opens_the_named_file_once_and_continues(plain_client: TestClient)
     assert card["mode"] == "desktop"
     assert card["device_id"] == 7
     assert card["device_label"] == LABEL
-    assert card["action"] == "desktop.open"
+    assert card["action"] == "desktop.run"
     assert card["local_target"] == PATH
     assert card["local_args"] == []
     assert card["confirm_token"] == claim_token
@@ -215,7 +215,7 @@ def test_a_job_opens_the_named_file_once_and_continues(plain_client: TestClient)
     assert license_row["kind"] == "armed"
     assert license_row["device_id"] == 7
     assert license_row["device_label"] == LABEL
-    assert license_row["action"] == "desktop.open"
+    assert license_row["action"] == "desktop.run"
     assert license_row["local_target"] == PATH
     assert license_row["local_args"] == []
     opened: list[str] = []
@@ -243,7 +243,7 @@ def test_a_job_opens_the_named_file_once_and_continues(plain_client: TestClient)
         run_program=lambda *_args: opened.append("run"),
         enrolled_device_id=7,
     )
-    assert opened == [PATH]
+    assert opened == ["run"]
     again_db = SessionLocal()
     try:
         set_rls_context(again_db, user_id)
@@ -268,7 +268,7 @@ def test_a_job_opens_the_named_file_once_and_continues(plain_client: TestClient)
         )
         is False
     )
-    assert opened == [PATH]
+    assert opened == ["run"]
     published: list[tuple] = []
 
     def capture(*args, **_kwargs):
@@ -347,7 +347,7 @@ def test_a_changed_path_does_not_run(plain_client: TestClient, monkeypatch: pyte
                 Transport(),
                 {
                     "confirm_token": claim_token,
-                    "action": "desktop.open",
+                    "action": "desktop.run",
                     "device_id": 7,
                     "local_target": PATH + ".edited",
                     "local_args": [],
@@ -444,7 +444,7 @@ def test_a_stopped_job_records_the_result_and_stays_stopped(plain_client: TestCl
         run_program=lambda *_args: opened.append("run"),
         enrolled_device_id=7,
     )
-    assert opened == [PATH]
+    assert opened == ["run"]
     assert task_run.stop(user_id=user_id, generation=generation).status == "stopped"
     finisher = SessionLocal()
     try:
@@ -468,7 +468,7 @@ def test_a_stopped_job_records_the_result_and_stays_stopped(plain_client: TestCl
     assert _load(task_id).status == "stopped"
     _state, result = _call_result(task_id)
     assert license_row["request_id"] in (result or "")
-    assert opened == [PATH]
+    assert opened == ["run"]
 
 
 def test_finish_does_not_continue_a_different_generation(plain_client: TestClient) -> None:
@@ -559,7 +559,7 @@ def test_a_desktop_call_without_a_device_is_rejected_once(plain_client: TestClie
                 task_step_id=step.id,
                 tool_call_id="call-open",
                 position=0,
-                name="desktop.open",
+                name="desktop.run",
                 arguments=json.dumps({"local_target": PATH}),
                 state="pending",
                 claim_token=None,
@@ -650,7 +650,7 @@ def test_a_revoked_device_is_not_opened(plain_client: TestClient) -> None:
                 task_step_id=step.id,
                 tool_call_id="call-open",
                 position=0,
-                name="desktop.open",
+                name="desktop.run",
                 arguments=json.dumps({"device_id": device_id, "local_target": PATH, "local_args": []}),
                 state="pending",
                 claim_token=None,
@@ -706,8 +706,8 @@ def test_web_invoke_still_denies_a_local_tool(plain_client: TestClient, tmp_path
         assert result.deny_reason == "服务端执行面是 web，拒绝本地工具"
         assert calls[0] == 0
         target = tmp_path / "not-opened.txt"
-        assert get_tool("desktop.open") is None
-        denied = gateway.invoke("desktop.open", ctx, {"local_target": str(target), "device_id": 7})
+        assert get_tool("desktop.run") is None
+        denied = gateway.invoke("desktop.run", ctx, {"local_target": str(target), "device_id": 7})
         assert denied.denied is True
         assert "工具不在白名单" in denied.deny_reason
         assert not target.exists()

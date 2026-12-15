@@ -134,7 +134,7 @@ def write_parts(action: str, raw: dict | None) -> dict:
         return {
             "device_id": _device_id(body.get("device_id")),
             "local_target": _text(body.get("local_target")),
-            "local_args": [] if action == "desktop.open" else _local_args(body.get("local_args")),
+            "local_args": _local_args(body.get("local_args")),
         }
     if action == "errand.place":
         return ErrandOrder.parse(body).claim_parts()

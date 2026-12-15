@@ -1,0 +1,40 @@
+---
+title: "Confirm a file write"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Wait
+    lg1: Commit
+    lg2: Write
+    lg3: Result
+    lg4: Aside
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: A write is waiting for confirmation
+  s1: This desktop commits the write
+  s2: The server armed this desktop
+  s3: The output was lost
+  s4: The write is refused
+  s5: The file is written once
+  s6: The model sees the result
+  s7: A second click does not write
+  [*] --> s0
+  s0 --> s1: the person confirms
+  s1 --> s2: this desktop is armed
+  s2 --> s3: the desktop crashes before the write
+  s2 --> s5: the path is allowed
+  s2 --> s4: the write is refused
+  s5 --> s6: the model receives the result
+  s6 --> s7: the person confirms again
+  class s0 blue
+  class s1 teal
+  class s2 teal
+  class s3 orange
+  class s4 orange
+  class s5 yellow
+  class s6 tan
+  class s7 orange

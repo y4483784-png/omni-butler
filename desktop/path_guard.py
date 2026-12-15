@@ -9,6 +9,12 @@ then requires the resolved path to sit inside one allowed root.
 from __future__ import annotations
 
 import os
+from typing import NamedTuple
+
+
+class PathCheck(NamedTuple):
+    paths: list[str]
+    rejected: bool
 
 
 def _expand_tilde(path: str) -> str:
@@ -71,19 +77,38 @@ def allowed(path: str, roots: list[str], workdir: str) -> bool:
     return False
 
 
-def paths_for(action: str, arguments: dict | None) -> list[str]:
+def paths_for(action: str, arguments: dict | None) -> PathCheck:
     args = arguments if isinstance(arguments, dict) else {}
     if action == "read_file":
-        return [str(args.get("path") or "")]
+        return PathCheck([str(args.get("path") or "")], False)
     if action == "search_files":
-        return [str(args.get("path") or ".")]
-    return []
+        return PathCheck([str(args.get("path") or ".")], False)
+    if action == "write_file":
+        return PathCheck([str(args.get("path") or "")], False)
+    if action == "patch":
+        paths: list[str] = []
+        path = args.get("path")
+        if isinstance(path, str) and path.strip():
+            paths.append(path)
+        patch = args.get("patch")
+        if isinstance(patch, str) and patch.strip():
+            from tools.file_tools import _collect_v4a_header_paths
+
+            collected = _collect_v4a_header_paths(patch)
+            if isinstance(collected, str):
+                return PathCheck(paths, True)
+            paths.extend(collected[0])
+        return PathCheck(paths, False)
+    return PathCheck([], False)
 
 
 def refusal(action: str, arguments: dict | None, roots: list[str], workdir: str) -> str | None:
     if not roots:
         return None
-    for path in paths_for(action, arguments):
+    paths, rejected = paths_for(action, arguments)
+    if rejected:
+        return "路径不在允许的目录内。"
+    for path in paths:
         if not allowed(path, roots, workdir):
             return "路径不在允许的目录内。"
     return None
