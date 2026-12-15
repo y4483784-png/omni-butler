@@ -1,13 +1,11 @@
 const { ipcRenderer } = require("electron");
 
-const ACTIONS = [
-  ["desktop.open", "打开测试文件"],
-  ["desktop.run", "运行测试程序"],
-];
+const LEGACY = [["desktop.run", "运行测试程序"]];
+const WORKER_ACTIONS = ["write_file", "patch"];
 
 window.addEventListener("DOMContentLoaded", () => {
   const bar = document.createElement("div");
-  for (const [action, label] of ACTIONS) {
+  for (const [action, label] of LEGACY) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
@@ -23,7 +21,7 @@ window.addEventListener("DOMContentLoaded", () => {
       });
       bar.appendChild(confirm);
     });
-      bar.appendChild(button);
+    bar.appendChild(button);
   }
   document.body.prepend(bar);
 
@@ -31,8 +29,10 @@ window.addEventListener("DOMContentLoaded", () => {
     for (const block of document.querySelectorAll("[data-mode='desktop']")) {
       if (block.querySelector("button[data-desktop-confirm]")) continue;
       const action = block.getAttribute("data-action") || "";
+      const worker = WORKER_ACTIONS.includes(action);
       const deviceText = block.getAttribute("data-device-id") || "";
-      if (!ACTIONS.some(([name]) => name === action) || !/^\d+$/.test(deviceText)) continue;
+      const legacy = LEGACY.some(([name]) => name === action) && /^\d+$/.test(deviceText);
+      if (!worker && !legacy) continue;
       let args = [];
       try {
         const parsed = JSON.parse(block.getAttribute("data-local-args") || "[]");
@@ -46,13 +46,23 @@ window.addEventListener("DOMContentLoaded", () => {
       button.textContent = "确认";
       button.addEventListener("click", async () => {
         button.disabled = true;
-        await ipcRenderer.invoke("desktop-confirm", {
-          confirm_token: block.getAttribute("data-confirm-token") || "",
-          action,
-          local_target: block.getAttribute("data-local-target") || "",
-          local_args: args,
-          device_id: Number(deviceText),
-        });
+        const reply = await ipcRenderer.invoke(
+          "desktop-confirm",
+          worker
+            ? {
+                confirm_token: block.getAttribute("data-confirm-token") || "",
+                action,
+                fingerprint: block.getAttribute("data-fingerprint") || "",
+              }
+            : {
+                confirm_token: block.getAttribute("data-confirm-token") || "",
+                action,
+                local_target: block.getAttribute("data-local-target") || "",
+                local_args: args,
+                device_id: Number(deviceText),
+              },
+        );
+        if (worker && (!reply || reply.ok === false)) button.disabled = false;
       });
       block.appendChild(button);
     }

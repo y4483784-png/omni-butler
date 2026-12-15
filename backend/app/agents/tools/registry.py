@@ -26,10 +26,11 @@ _ORDER = (
     "sandbox",
     "mail.send",
     "errand.place",
-    "desktop.open",
     "desktop.run",
     "read_file",
     "search_files",
+    "write_file",
+    "patch",
 )
 _WEB = frozenset({"web", "web_fetch"})
 _CALENDAR_WRITES = frozenset(
@@ -49,7 +50,7 @@ _CALENDAR_WRITES = frozenset(
     }
 )
 _EMPTY_PARAMETERS = {"type": "object"}
-LEGACY_DESKTOP = frozenset({"desktop.open", "desktop.run"})
+LEGACY_DESKTOP = frozenset({"desktop.run"})
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ def ensure_builtin_tools() -> None:
 
         _install_confirm_rows()
         _install_read_rows()
+        _install_write_rows()
         _seal_calendar()
         _READY = True
     finally:
@@ -141,7 +143,6 @@ def _install_confirm_rows() -> None:
     specs = (
         ("mail.send", "mail_send", "server", False, "Prepare a mail message. It is not sent until the person confirms."),
         ("errand.place", "errand_place", "server", False, "Prepare an errand order. It is not placed until the person confirms."),
-        ("desktop.open", "desktop_open", "package", True, "Prepare a desktop open. It does not open until the person confirms."),
         ("desktop.run", "desktop_run", "package", True, "Prepare a desktop run. It does not run until the person confirms."),
     )
     for name, model_name, runner, device_bound, description in specs:
@@ -200,6 +201,31 @@ def _seal_calendar() -> None:
         confirm="conditional",
         confirm_predicate=_calendar_needs_confirm,
     )
+
+
+def _install_write_rows() -> None:
+    ensure_hermes_path()
+    from tools.file_tools import PATCH_SCHEMA, WRITE_FILE_SCHEMA
+
+    specs = (
+        ("write_file", WRITE_FILE_SCHEMA),
+        ("patch", PATCH_SCHEMA),
+    )
+    for name, schema in specs:
+        register(
+            ToolRow(
+                name=name,
+                model_name=name,
+                description=str(schema.get("description") or name),
+                parameters=dict(schema.get("parameters") or _EMPTY_PARAMETERS),
+                runner="package",
+                effect="write",
+                confirm="always",
+                visibility="always",
+                device_bound=True,
+                execute=None,
+            )
+        )
 
 
 def get_row(name: str) -> ToolRow | None:
@@ -261,7 +287,9 @@ def package_action_names() -> tuple[str, ...]:
     return tuple(
         name
         for name in _ORDER
-        if (row := _REGISTRY.get(name)) is not None and row.runner == "package" and row.confirm == "always"
+        if (row := _REGISTRY.get(name)) is not None
+        and row.runner == "package"
+        and row.confirm == "always"
     )
 
 
@@ -345,6 +373,10 @@ def dispatch_refusal(name: str, arguments: dict | None) -> str | None:
     if row is None:
         return None
     args = arguments if isinstance(arguments, dict) else {}
+    if row.runner == "package" and not legacy_desktop(name):
+        stored = args.get("arguments")
+        if isinstance(stored, dict):
+            args = stored
     if row.pre_dispatch_refusal is not None:
         refused = row.pre_dispatch_refusal(args)
         if isinstance(refused, str) and refused:

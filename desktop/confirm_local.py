@@ -6,10 +6,9 @@ import sys
 import urllib.error
 import urllib.request
 
-from desktop.executor import open_with_xdg, perform, run_argv
+from desktop.executor import perform, run_argv
 
 _PROBES = {
-    "desktop.open": ("/tmp/ev-desktop-probe.txt", []),
     "desktop.run": ("/usr/bin/true", []),
 }
 
@@ -32,6 +31,10 @@ def _action_body(offer: dict, device_id: object, request_id: str | None = None) 
     if request_id is not None:
         body["request_id"] = request_id
     return body
+
+
+def _refuse_open(path: str) -> None:
+    raise RuntimeError(path)
 
 
 def confirm_local(transport, offer, *, open_file, run_program) -> bool:
@@ -124,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if command == "confirm":
             offer = json.loads(sys.stdin.read() or "{}")
-            opened = confirm_local(transport, offer, open_file=open_with_xdg, run_program=run_argv)
+            opened = confirm_local(transport, offer, open_file=_refuse_open, run_program=run_argv)
             return 0 if opened else 1
     except urllib.error.HTTPError as exc:
         print(exc.read().decode("utf-8", errors="replace"), file=sys.stderr)

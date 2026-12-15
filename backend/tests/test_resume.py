@@ -566,7 +566,7 @@ def test_an_armed_desktop_write_is_looked_up_and_not_sent():
                 task_step_id=step.id,
                 tool_call_id="call-a",
                 position=0,
-                name="desktop.open",
+                name="desktop.run",
                 arguments=json.dumps({"local_target": "report"}),
                 state="awaiting_confirm",
                 claim_token=token,
@@ -579,7 +579,7 @@ def test_an_armed_desktop_write_is_looked_up_and_not_sent():
                 user_id=user_id,
                 session_id=session_id,
                 status="unknown",
-                action="desktop.open",
+                action="desktop.run",
                 fingerprint=token,
                 scope="",
                 generation_ids=json.dumps([task_id]),
@@ -1360,11 +1360,11 @@ def test_a_long_tool_renews_the_hold_and_a_live_holder_is_not_reclaimed():
 @pytest.mark.parametrize(
     ("name", "action", "claim_status", "expect_state", "expect_result"),
     [
-        ("desktop.open", "desktop.open", "unknown", "awaiting_confirm", None),
+        ("desktop.run", "desktop.run", "unknown", "awaiting_confirm", None),
         ("calendar", "calendar.create", "unknown", "unknown", "结果未知"),
         ("mail.send", "mail.send", "unknown", "unknown", "结果未知"),
         ("errand.place", "errand.place", "unknown", "unknown", "结果未知"),
-        ("desktop.open", "desktop.open", "written", "result", "已写入：req-1"),
+        ("desktop.run", "desktop.run", "written", "result", "已写入：req-1"),
         ("calendar", "calendar.create", "written", "result", "已写入：req-1"),
         ("mail.send", "mail.send", "written", "result", "已写入：req-1"),
         ("errand.place", "errand.place", "written", "result", "已写入：req-1"),
@@ -1448,7 +1448,7 @@ def test_a_lost_write_is_reconstructed_without_sending(
     call = _calls(task_id)[0]
     assert call.state == expect_state
     assert call.result == expect_result
-    if name == "desktop.open" and claim_status != "written":
+    if name == "desktop.run" and claim_status != "written":
         assert seen["model"] == 0
         waiting = _load(task_id)
         assert waiting.status == "waiting_person"
@@ -1617,11 +1617,11 @@ _ERRAND = {
 @pytest.mark.parametrize(
     ("name", "raw", "claim_status", "expect_state", "expect_result"),
     [
-        ("desktop.open", {"local_target": "notes"}, "unknown", "awaiting_confirm", None),
+        ("desktop.run", {"local_target": "notes"}, "unknown", "awaiting_confirm", None),
         ("calendar", {"action": "create", "title": "parked", "start_at": "2026-11-20T10:00:00", "end_at": "2026-11-20T11:00:00"}, "unknown", "unknown", "结果未知"),
         ("mail.send", {"mail_to": ["one@example.com"], "subject": "parked", "body": "hello"}, "unknown", "unknown", "结果未知"),
         ("errand.place", _ERRAND, "unknown", "unknown", "结果未知"),
-        ("desktop.open", {"local_target": "notes"}, "written", "result", "已写入：req-1"),
+        ("desktop.run", {"local_target": "notes"}, "written", "result", "已写入：req-1"),
         ("calendar", {"action": "create", "title": "parked-w", "start_at": "2026-11-20T12:00:00", "end_at": "2026-11-20T13:00:00"}, "written", "result", "已写入：req-1"),
         ("mail.send", {"mail_to": ["one@example.com"], "subject": "parked-w", "body": "hello"}, "written", "result", "已写入：req-1"),
         ("errand.place", _ERRAND, "written", "result", "已写入：req-1"),
@@ -1634,7 +1634,7 @@ def test_a_parked_lost_write_is_recovered_without_sending(name, raw, claim_statu
     user_id = _user()
     session_id = _session(user_id)
     spec = dict(raw)
-    if name in {"desktop.open", "desktop.run"}:
+    if name == "desktop.run":
         spec["device_id"] = _enrolled_device(user_id)
     db, task_id, tokens = _parked_job(user_id, session_id, [("call-a", name, spec)])
     try:
@@ -1671,7 +1671,7 @@ def test_a_parked_lost_write_is_recovered_without_sending(name, raw, claim_statu
     assert call.result == expect_result
     stored = _load(task_id)
     assert stored.exec_token != "worker"
-    if name == "desktop.open" and claim_status != "written":
+    if name == "desktop.run" and claim_status != "written":
         assert stored.status == "waiting_person"
         assert stored.continuation_due is False
 
@@ -1685,7 +1685,7 @@ def test_a_live_card_stays_waiting_while_a_crashed_sibling_is_recovered():
     specs = [
         ("call-old", "mail.send", {"mail_to": ["old@example.com"], "subject": "old", "body": "old"}),
         ("call-live", "mail.send", {"mail_to": ["live@example.com"], "subject": "live", "body": "live"}),
-        ("call-open", "desktop.open", {"local_target": "notes"}),
+        ("call-open", "desktop.run", {"local_target": "notes"}),
     ]
     specs[2][2]["device_id"] = _enrolled_device(user_id)
     db, task_id, tokens = _parked_job(user_id, session_id, specs)
@@ -1769,12 +1769,12 @@ def test_a_desktop_license_stays_waiting_until_the_real_finish():
     db, task_id, tokens = _parked_job(
         user_id,
         session_id,
-        [("call-desk", "desktop.open", {"device_id": device_id, "local_target": "notes"})],
+        [("call-desk", "desktop.run", {"device_id": device_id, "local_target": "notes"})],
     )
     db.close()
     proof = recognize_package(presented)
     assert proof is not None
-    action = LocalAction("desktop.open", device_id, "notes", ())
+    action = LocalAction("desktop.run", device_id, "notes", ())
     owned = SessionLocal()
     try:
         set_rls_context(owned, user_id)

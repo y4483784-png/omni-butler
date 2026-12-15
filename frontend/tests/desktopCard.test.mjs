@@ -16,7 +16,9 @@ function renderDesktop(card) {
   block.setAttribute("data-summary", card.summary ?? "");
   block.setAttribute("data-local-target", card.local_target ?? "");
   block.setAttribute("data-local-args", JSON.stringify(card.local_args ?? []));
-  block.setAttribute("data-device-id", card.device_id == null ? "" : String(card.device_id));
+  if (typeof card.device_id === "number") {
+    block.setAttribute("data-device-id", String(card.device_id));
+  }
   block.textContent = card.summary
     ? card.summary
     : `${card.device_label ?? ""} ${card.local_target ?? ""} ${card.action ?? ""}`;
@@ -35,7 +37,7 @@ test("a new desktop summary card does not put the file body in the DOM", () => {
     arguments: { content: huge },
   });
   assert.equal(block.getAttribute("data-summary"), "notes.txt 100000 bytes");
-  assert.equal(block.getAttribute("data-device-id"), "");
+  assert.equal(block.hasAttribute("data-device-id"), false);
   assert.equal(block.getAttribute("data-local-target"), "");
   assert.equal(block.textContent, "notes.txt 100000 bytes");
   assert.equal(block.outerHTML.includes(huge), false);
@@ -45,7 +47,7 @@ test("a new desktop summary card does not put the file body in the DOM", () => {
 test("an old desktop card still exposes the device and the target", () => {
   const block = renderDesktop({
     mode: "desktop",
-    action: "desktop.open",
+    action: "desktop.run",
     confirm_token: "tok",
     device_id: 7,
     device_label: "studio",

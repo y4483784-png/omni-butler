@@ -39,7 +39,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from desktop.confirm_local import confirm_local
-from desktop.executor import open_with_xdg, perform, run_argv
+from desktop.executor import perform, run_argv
 
 DENIAL = "服务端执行面是 web，拒绝本地工具"
 TOKEN = "ev-package-token"
@@ -100,7 +100,7 @@ def _propose(
     client: TestClient,
     session_id: int,
     *,
-    action: str = "desktop.open",
+    action: str = "desktop.run",
     local_target: str = PROBE,
     local_args: list[str] | None = None,
     extra: dict | None = None,
@@ -221,10 +221,10 @@ def _open_spy():
     calls: list[str] = []
 
     def open_file(path: str) -> None:
-        calls.append(path)
+        raise AssertionError(path)
 
     def run_program(program: str, args: tuple[str, ...]) -> None:
-        raise AssertionError((program, args))
+        calls.append(program)
 
     return calls, open_file, run_program
 
@@ -276,13 +276,13 @@ def test_web_session_denies_local_probe(plain_client: TestClient) -> None:
         _REGISTRY.pop("local_probe", None)
 
 
-def test_unregistered_desktop_open_stays_on_the_whitelist(plain_client: TestClient, tmp_path: Path) -> None:
+def test_unregistered_desktop_run_stays_on_the_whitelist(plain_client: TestClient, tmp_path: Path) -> None:
     assert plain_client is not None
     target = tmp_path / "not-opened.txt"
     ensure_builtin_tools()
-    assert get_tool("desktop.open") is None
+    assert get_tool("desktop.run") is None
     ctx = ToolContext(db=None, message="hi", history=[], surface=surface_for_login())
-    result = gateway.invoke("desktop.open", ctx, {"local_target": str(target)})
+    result = gateway.invoke("desktop.run", ctx, {"local_target": str(target)})
     assert result.denied is True
     assert "工具不在白名单" in result.deny_reason
     assert "拒绝本地工具" not in result.deny_reason
@@ -300,7 +300,7 @@ def test_string_proof_writes_no_claim(plain_client: TestClient) -> None:
                 db,
                 user_id=_admin_id(),
                 session_id=session_id,
-                action=LocalAction("desktop.open", 1, PROBE + ".string", ()),
+                action=LocalAction("desktop.run", 1, PROBE + ".string", ()),
                 proof="desktop",
             )
         assert caught.value.status == 403
@@ -318,7 +318,7 @@ def test_spoofed_desktop_header_does_not_arm(plain_client: TestClient) -> None:
     before = _claim_count()
     missing = plain_client.post(
         "/api/desktop/propose",
-        json={"session_id": session_id, "action": "desktop.open", "local_target": target, "local_args": []},
+        json={"session_id": session_id, "action": "desktop.run", "local_target": target, "local_args": []},
     )
     assert missing.status_code == 403
     assert missing.json()["detail"] == DENIAL
@@ -337,7 +337,7 @@ def test_spoofed_desktop_header_does_not_arm(plain_client: TestClient) -> None:
             "surface": "desktop",
             "session_id": session_id,
             "confirm_token": token,
-            "action": "desktop.open",
+            "action": "desktop.run",
             "local_target": target,
             "local_args": [],
         },
@@ -366,7 +366,7 @@ def test_propose_without_device_id_returns_422_and_creates_no_claim(plain_client
         "/api/desktop/propose",
         json={
             "session_id": session_id,
-            "action": "desktop.open",
+            "action": "desktop.run",
             "local_target": PROBE + ".no-device",
             "local_args": [],
         },
@@ -440,7 +440,7 @@ def test_offer_device_id_is_sent_unchanged_and_does_not_run(
 
     result, posted, opened, _claim_token = confirm(PROBE + ".same-id", enrolled)
     assert posted[0] == ("/api/desktop/commit", enrolled)
-    assert opened == [PROBE + ".same-id"]
+    assert opened == ["run"]
     assert result is True
 
 
@@ -449,12 +449,12 @@ def test_recognized_package_opens_once(plain_client: TestClient) -> None:
     session_id = _session()
     offered = _propose(plain_client, session_id, token=token)
     content, card = _desktop_message(session_id)
-    assert content == "请确认后才会打开。"
+    assert content == "请确认后才会运行。"
     assert card["mode"] == "desktop"
     assert card["surface"] == "desktop"
     assert card["device_id"] == recognize_package(token).device_id
     assert card["device_label"] == "package"
-    assert card["action"] == "desktop.open"
+    assert card["action"] == "desktop.run"
     assert card["local_target"] == PROBE
     calls, open_file, run_program = _open_spy()
     transport = _Transport(plain_client, token)
@@ -462,7 +462,7 @@ def test_recognized_package_opens_once(plain_client: TestClient) -> None:
     assert calls == [PROBE]
     audit = (BACKEND / "data" / "harness" / "harness-audit.jsonl").read_text(encoding="utf-8")
     assert '"server_surface": "desktop"' in audit
-    assert '"tool": "desktop.open"' in audit
+    assert '"tool": "desktop.run"' in audit
     status, remote, _scope = _claim(offered["confirm_token"])
     assert status == "written"
     assert remote
@@ -484,7 +484,7 @@ def test_other_user_cannot_open_and_owner_still_can(plain_client: TestClient) ->
         "/api/desktop/commit",
         json={
             "confirm_token": offered["confirm_token"],
-            "action": "desktop.open",
+            "action": "desktop.run",
             "device_id": offered["device_id"],
             "local_target": target,
             "local_args": [],
@@ -509,7 +509,7 @@ def test_stopped_generation_does_not_open(plain_client: TestClient) -> None:
         "/api/desktop/commit",
         json={
             "confirm_token": offered["confirm_token"],
-            "action": "desktop.open",
+            "action": "desktop.run",
             "device_id": offered["device_id"],
             "local_target": target,
             "local_args": [],
@@ -538,23 +538,15 @@ def test_stop_after_open_does_not_close(plain_client: TestClient) -> None:
     target = PROBE + ".finished"
     offered = _propose(plain_client, session_id, local_target=target, token=token)
     calls, open_file, run_program = _open_spy()
-    closes: list[str] = []
-
-    def run_program_unused(program: str, args: tuple[str, ...]) -> None:
-        closes.append(program)
-        run_program(program, args)
-
     assert confirm_local(
         _Transport(plain_client, token),
         offered,
         open_file=open_file,
-        run_program=run_program_unused,
+        run_program=run_program,
     )
     assert calls == [target]
-    assert closes == []
     assert _stop_live(session_id)
     assert calls == [target]
-    assert closes == []
     status, _remote, _scope = _claim(offered["confirm_token"])
     assert status == "written"
 
@@ -693,7 +685,7 @@ def test_two_devices_revoke_independently(
         "/api/desktop/propose",
         json={
             "session_id": session_id,
-            "action": "desktop.open",
+            "action": "desktop.run",
             "local_target": PROBE + ".revoked",
             "local_args": [],
         },
@@ -709,7 +701,7 @@ def test_two_devices_revoke_independently(
             "/api/desktop/propose",
             json={
                 "session_id": session_id,
-                "action": "desktop.open",
+                "action": "desktop.run",
                 "local_target": PROBE + ".word",
                 "local_args": [],
             },
@@ -731,7 +723,7 @@ def test_two_devices_revoke_independently(
                 db,
                 user_id=_admin_id(),
                 token="",
-                action=LocalAction("desktop.open", live.device_id, PROBE + ".blank", ()),
+                action=LocalAction("desktop.run", live.device_id, PROBE + ".blank", ()),
                 proof=live,
             )
         assert caught.value.status == 409
@@ -758,7 +750,7 @@ def test_two_devices_revoke_independently(
         "/api/desktop/propose",
         json={
             "session_id": session_id,
-            "action": "desktop.open",
+            "action": "desktop.run",
             "local_target": PROBE + ".stolen",
             "local_args": [],
         },
@@ -805,12 +797,12 @@ def test_desktop_parts_bind_the_device_path_and_args() -> None:
     from app.services.schedule_confirm import write_fingerprint
 
     base = {"device_id": 7, "local_target": "/tmp/fixture.txt", "local_args": []}
-    parts = write_parts("desktop.open", base)
+    parts = write_parts("desktop.run", base)
     assert parts == {"device_id": 7, "local_target": "/tmp/fixture.txt", "local_args": []}
     fingerprint = write_fingerprint(parts)
-    assert fingerprint != write_fingerprint(write_parts("desktop.open", {**base, "device_id": 8}))
+    assert fingerprint != write_fingerprint(write_parts("desktop.run", {**base, "device_id": 8}))
     assert fingerprint != write_fingerprint(
-        write_parts("desktop.open", {**base, "local_target": "/tmp/other.txt"})
+        write_parts("desktop.run", {**base, "local_target": "/tmp/other.txt"})
     )
     first = write_fingerprint(
         write_parts("desktop.run", {"device_id": 7, "local_target": "/bin/true", "local_args": ["a"]})
@@ -820,9 +812,9 @@ def test_desktop_parts_bind_the_device_path_and_args() -> None:
     )
     assert first != second
     with pytest.raises(ValueError):
-        write_parts("desktop.open", {"local_target": "/tmp/fixture.txt", "local_args": []})
+        write_parts("desktop.run", {"local_target": "/tmp/fixture.txt", "local_args": []})
     with pytest.raises(ValueError):
-        write_parts("desktop.open", {"device_id": True, "local_target": "/tmp/fixture.txt"})
+        write_parts("desktop.run", {"device_id": True, "local_target": "/tmp/fixture.txt"})
 
 
 def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
@@ -830,7 +822,7 @@ def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
         "kind": "armed",
         "device_id": 7,
         "device_label": "desk",
-        "action": "desktop.open",
+        "action": "desktop.run",
         "local_target": "/tmp/fixture.txt",
         "local_args": [],
         "request_id": "req",
@@ -842,7 +834,7 @@ def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
         run_program=lambda *_args: opened.append("run"),
         enrolled_device_id=7,
     )
-    assert opened == ["/tmp/fixture.txt"]
+    assert opened == ["run"]
     assert (
         perform(
             {**license_row, "kind": "unknown"},
@@ -861,7 +853,7 @@ def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
         )
         is False
     )
-    assert opened == ["/tmp/fixture.txt"]
+    assert opened == ["run"]
 
 
 def test_a_different_device_does_not_arm(plain_client: TestClient) -> None:
@@ -873,7 +865,7 @@ def test_a_different_device_does_not_arm(plain_client: TestClient) -> None:
         "/api/desktop/commit",
         json={
             "confirm_token": offered["confirm_token"],
-            "action": "desktop.open",
+            "action": "desktop.run",
             "device_id": offered["device_id"],
             "local_target": PROBE,
             "local_args": [],
@@ -959,7 +951,8 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
         assert "shell=True" not in text, path
         assert "shell.openPath" not in text, path
     assert "xdg-open" not in inspect_source(perform)
-    assert "xdg-open" in inspect_source(open_with_xdg)
+    assert "xdg-open" not in (REPO / "desktop" / "executor.py").read_text(encoding="utf-8")
+    assert "open_with_xdg" not in (REPO / "desktop" / "executor.py").read_text(encoding="utf-8")
     assert "shell=False" in inspect_source(run_argv)
     package = json.loads((REPO / "desktop" / "package.json").read_text(encoding="utf-8"))
     assert "electron" in package["dependencies"]
@@ -979,8 +972,9 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "desktop-propose" in main
     assert "desktop-confirm" in main
     assert '"propose"' in main
-    assert "打开测试文件" in preload
+    assert "打开测试文件" not in preload
     assert "运行测试程序" in preload
+    assert "write_file" in preload
     assert "desktop-propose" in preload
     assert "desktop-confirm" in preload
     assert "data-mode" in preload

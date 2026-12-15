@@ -166,7 +166,7 @@ def test_phase_after_keeps_final_answer_distinct_from_ready_results():
     unknown = Step(
         seq=1,
         phase=Phase.AWAITING_RESULTS,
-        calls=(Call("a", "desktop.open", CallState.UNKNOWN, "tok", 1),),
+        calls=(Call("a", "desktop.run", CallState.UNKNOWN, "tok", 1),),
     )
     with pytest.raises(IllegalPhase):
         apply(unknown, LoopEvent.START_READ, call_id="a")
@@ -464,10 +464,10 @@ def test_confirm_while_running_keeps_the_token_until_observe_ready():
     assert job.status == "running"
 
 
-def test_an_armed_desktop_open_with_no_finish_stays_open():
+def test_an_armed_desktop_run_with_no_finish_stays_open():
     db, hold, turn = _held()
     raw = {"device_id": 7, "local_target": "report", "local_args": []}
-    save_turn(db, hold=hold, turn=_model(ToolCallSpec("call-a", "desktop.open", json.dumps(raw))))
+    save_turn(db, hold=hold, turn=_model(ToolCallSpec("call-a", "desktop.run", json.dumps(raw))))
     step = _steps(db, turn.id)[0]
     from app.services.calendar import draft_expires_at
     from app.services.schedule_confirm import bind_claim, parse_card_expiry
@@ -476,7 +476,7 @@ def test_an_armed_desktop_open_with_no_finish_stays_open():
         db,
         user_id=hold.user_id,
         session_id=turn.session_id,
-        action="desktop.open",
+        action="desktop.run",
         raw=raw,
         task_run_ids=[turn.id],
         expires_at=parse_card_expiry(draft_expires_at()),
@@ -624,13 +624,13 @@ def test_a_safe_mail_name_stores_the_dotted_action_and_replays_safe():
         hold=hold,
         turn=_model(
             ToolCallSpec("call-b", "errand_place", "{}"),
-            ToolCallSpec("call-c", "desktop_open", "{}"),
+            ToolCallSpec("call-c", "write_file", json.dumps({"path": "notes.txt", "content": "hello"})),
             ToolCallSpec("call-d", "desktop_run", "{}"),
         ),
     )
     assert [row.name for row in _call_rows(db, _steps(db, turn.id)[0].id)] == [
         "errand.place",
-        "desktop.open",
+        "write_file",
         "desktop.run",
     ]
     raw = _mail("Hello")

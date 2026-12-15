@@ -87,8 +87,10 @@ _NOT_FOUND_TTL_SECONDS = 60.0  # a path that didn't exist may be created soon
 def _task_data(task_id: str) -> dict:
     """Get-or-create the tracker entry for *task_id*, back-filling missing containers
     (search_tool / tests create partial entries). Lock must be held."""
-    task_data = _read_tracker.setdefault(task_id, {
-        "last_key": None, "consecutive": 0, "read_history": set()})
+    task_data = _read_tracker.setdefault(task_id, {})
+    task_data.setdefault("last_key", None)
+    task_data.setdefault("consecutive", 0)
+    task_data.setdefault("read_history", set())
     for key in ("dedup", "dedup_hits", "read_timestamps", "read_coverage", "full_write_baselines",
                 "blind_patches"):
         task_data.setdefault(key, {})

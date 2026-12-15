@@ -45,10 +45,11 @@ _ALLOW = (
     "sandbox",
     "mail_send",
     "errand_place",
-    "desktop_open",
     "desktop_run",
     "read_file",
     "search_files",
+    "write_file",
+    "patch",
 )
 _HANDOFF = '{"error": "handoff is only available to a running subagent with a live parent; you are not one."}'
 
@@ -75,11 +76,16 @@ def test_one_table_lists_the_same_tools():
     assert "tool_describe" not in _names("allow")
     assert "tool_call" not in _names("allow")
     assert deferred_count() == 0
-    assert always_confirm_names() == ("mail.send", "errand.place", "desktop.open", "desktop.run")
-    assert package_action_names() == LOCAL_ACTIONS == ("desktop.open", "desktop.run")
-    assert get_tool("desktop.open") is None
-    assert get_row("desktop.open").runner == "package"
-    assert get_row("desktop.open").confirm == "always"
+    assert always_confirm_names() == ("mail.send", "errand.place", "desktop.run", "write_file", "patch")
+    assert package_action_names() == ("desktop.run", "write_file", "patch")
+    assert LOCAL_ACTIONS == ("desktop.run",)
+    assert get_tool("desktop.run") is None
+    assert get_row("desktop.run").runner == "package"
+    assert get_row("desktop.run").confirm == "always"
+    assert get_row("write_file").confirm == "always"
+    assert get_row("patch").confirm == "always"
+    assert get_row("write_file").effect == "write"
+    assert get_tool("write_file") is None
     assert get_row("mail.send").runner == "server"
     kb = get_tool("kb")
     assert kb is not None and kb.effect == "read" and kb.local is False and kb.confirm == "never"
@@ -96,10 +102,11 @@ def test_one_table_lists_the_same_tools():
         "sandbox",
         "mail.send",
         "errand.place",
-        "desktop.open",
         "desktop.run",
         "read_file",
         "search_files",
+        "write_file",
+        "patch",
     ]
     for name in BASIC_TOOLS:
         if name in {"read_file", "search_files"}:
@@ -109,6 +116,14 @@ def test_one_table_lists_the_same_tools():
             assert row.effect == "read"
             assert row.runner == "package"
             assert row.device_bound is True
+            assert row.visibility == "always"
+            continue
+        if name in {"write_file", "patch"}:
+            row = get_row(name)
+            assert row is not None
+            assert row.confirm == "always"
+            assert row.effect == "write"
+            assert row.runner == "package"
             assert row.visibility == "always"
             continue
         assert get_row(name) is None

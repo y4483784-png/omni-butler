@@ -337,7 +337,10 @@ class LintMixin:
         verdict about the file is dropped only once it changes outside the file tools
         (``agent.lsp.deferred.pop_notes``)."""
         if self._lsp_local_only():
-            from agent.lsp import deferred  # health: allow PLC0415 -- agent.lsp's facade loads the LSP service; keep it off tool-registration import
+            try:
+                from agent.lsp import deferred  # health: allow PLC0415 -- agent.lsp's facade loads the LSP service; keep it off tool-registration import
+            except Exception:
+                return
             deferred.record_write(os.path.abspath(path), content)
 
     def _maybe_lsp_diagnostics(self, path: str, *, pre_content: Optional[str] = None,
