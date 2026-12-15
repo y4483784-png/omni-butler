@@ -126,8 +126,14 @@ function enrollIfNeeded() {
   return enrolling;
 }
 
+function pythonExecutable() {
+  const configured = process.env.OMNI_PYTHON || process.env.PYTHON;
+  if (typeof configured === "string" && configured.trim()) return configured.trim();
+  return process.platform === "win32" ? "python" : "python3";
+}
+
 function runPackage(args, cookie, stdin) {
-  const python = process.env.PYTHON || "python3";
+  const python = pythonExecutable();
   const repo = path.join(__dirname, "..");
   const token = loadToken();
   return new Promise((resolve) => {
@@ -174,6 +180,36 @@ ipcMain.handle("desktop-confirm", async (_event, offer) => {
   return { ok: result.code === 0 };
 });
 
+let toolWorker = null;
+let workerStopped = false;
+
+function startToolWorker(cookie) {
+  if (workerStopped || toolWorker || !loadToken() || !loadDeviceId()) return;
+  const repo = path.join(__dirname, "..");
+  const child = spawn(pythonExecutable(), ["-m", "desktop.tool_worker"], {
+    cwd: repo,
+    env: {
+      ...process.env,
+      PYTHONPATH: [repo, path.join(repo, "packages", "hermes_basic_tools", "vendor"), path.join(repo, "packages", "hermes_basic_tools", "shims")].join(path.delimiter),
+      PYTHONUTF8: "1",
+      DESKTOP_PACKAGE_TOKEN: loadToken(),
+      DESKTOP_DEVICE_ID: loadDeviceId(),
+      DESKTOP_API_URL: API,
+      DESKTOP_COOKIE: cookie || "",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+    shell: false,
+  });
+  toolWorker = child;
+  child.on("exit", () => {
+    if (toolWorker === child) toolWorker = null;
+    if (!workerStopped) setTimeout(() => startToolWorker(cookie), 2000);
+  });
+  child.on("error", () => {
+    if (toolWorker === child) toolWorker = null;
+  });
+}
+
 app.whenReady().then(() => {
   loadToken();
   loadDeviceId();
@@ -181,7 +217,13 @@ app.whenReady().then(() => {
     enrollIfNeeded();
   });
   createWindow();
-  enrollIfNeeded();
+  enrollIfNeeded().then(async () => {
+    startToolWorker(await cookieHeader());
+  });
+});
+app.on("before-quit", () => {
+  workerStopped = true;
+  if (toolWorker) toolWorker.kill();
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

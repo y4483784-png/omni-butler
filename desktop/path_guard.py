@@ -1,0 +1,89 @@
+"""Directory allowlist in front of the copied file tools.
+
+An empty allowlist allows the path through. Hermes still applies its own read
+blocks and protected-write blocks. A non-empty allowlist resolves the path the
+same way a relative path and a symlink are resolved on this operating system,
+then requires the resolved path to sit inside one allowed root.
+"""
+
+from __future__ import annotations
+
+import os
+
+
+def _expand_tilde(path: str) -> str:
+    if not path or "~" not in path:
+        return path
+    try:
+        from hermes_constants import get_subprocess_home
+
+        home = get_subprocess_home()
+    except Exception:
+        home = None
+    if home and (path == "~" or path.startswith("~/")):
+        home_text = str(home)
+        return home_text if path == "~" else os.path.join(home_text, path[2:])
+    return os.path.expanduser(path)
+
+
+def resolve_path(path: str, workdir: str) -> str:
+    """Expand ``~``, join a relative path to ``workdir``, then realpath.
+
+    A missing path uses the nearest existing ancestor's realpath and keeps the
+    remaining segments, so ``..`` and a symlink parent cannot leave the root.
+    """
+    expanded = _expand_tilde(str(path or ""))
+    if not os.path.isabs(expanded):
+        expanded = os.path.join(workdir, expanded)
+    expanded = os.path.normpath(expanded)
+    current = expanded
+    missing: list[str] = []
+    while not os.path.exists(current):
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        missing.append(os.path.basename(current))
+        current = parent
+    if os.path.exists(current):
+        resolved = os.path.realpath(current)
+        for part in reversed(missing):
+            resolved = os.path.join(resolved, part)
+        return os.path.normpath(resolved)
+    return os.path.normpath(expanded)
+
+
+def _inside(resolved: str, root: str) -> bool:
+    try:
+        return os.path.commonpath([resolved, root]) == root
+    except ValueError:
+        return False
+
+
+def allowed(path: str, roots: list[str], workdir: str) -> bool:
+    """True when ``roots`` is empty, or ``path`` resolves inside one root."""
+    if not roots:
+        return True
+    resolved = resolve_path(path, workdir)
+    for root in roots:
+        resolved_root = resolve_path(root, workdir)
+        if _inside(resolved, resolved_root):
+            return True
+    return False
+
+
+def paths_for(action: str, arguments: dict | None) -> list[str]:
+    args = arguments if isinstance(arguments, dict) else {}
+    if action == "read_file":
+        return [str(args.get("path") or "")]
+    if action == "search_files":
+        return [str(args.get("path") or ".")]
+    return []
+
+
+def refusal(action: str, arguments: dict | None, roots: list[str], workdir: str) -> str | None:
+    if not roots:
+        return None
+    for path in paths_for(action, arguments):
+        if not allowed(path, roots, workdir):
+            return "路径不在允许的目录内。"
+    return None

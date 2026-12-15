@@ -307,6 +307,8 @@ def test_forbid_omits_search_and_denies_it_again():
         "errand_place",
         "desktop_open",
         "desktop_run",
+        "read_file",
+        "search_files",
     ]
     by_name = {item["function"]["name"]: item["function"]["parameters"] for item in listed}
     assert by_name["kb"] == {"type": "object"}
@@ -889,8 +891,20 @@ def test_job_tools_names_match_the_provider_pattern():
         "errand_place",
         "desktop_open",
         "desktop_run",
+        "read_file",
+        "search_files",
     )
-    forbid = ("kb", "calendar", "sandbox", "mail_send", "errand_place", "desktop_open", "desktop_run")
+    forbid = (
+        "kb",
+        "calendar",
+        "sandbox",
+        "mail_send",
+        "errand_place",
+        "desktop_open",
+        "desktop_run",
+        "read_file",
+        "search_files",
+    )
     for constraint, required in (("allow", allow), ("forbid", forbid)):
         names = [
             item["function"]["name"]

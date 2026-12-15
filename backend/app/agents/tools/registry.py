@@ -28,6 +28,8 @@ _ORDER = (
     "errand.place",
     "desktop.open",
     "desktop.run",
+    "read_file",
+    "search_files",
 )
 _WEB = frozenset({"web", "web_fetch"})
 _CALENDAR_WRITES = frozenset(
@@ -128,6 +130,7 @@ def ensure_builtin_tools() -> None:
         from app.agents.tools import web as _web  # noqa: F401
 
         _install_confirm_rows()
+        _install_read_rows()
         _seal_calendar()
         _READY = True
     finally:
@@ -153,6 +156,31 @@ def _install_confirm_rows() -> None:
                 confirm="always",
                 visibility="always",
                 device_bound=device_bound,
+                execute=None,
+            )
+        )
+
+
+def _install_read_rows() -> None:
+    ensure_hermes_path()
+    from tools.file_tools import READ_FILE_SCHEMA, SEARCH_FILES_SCHEMA
+
+    specs = (
+        ("read_file", READ_FILE_SCHEMA),
+        ("search_files", SEARCH_FILES_SCHEMA),
+    )
+    for name, schema in specs:
+        register(
+            ToolRow(
+                name=name,
+                model_name=name,
+                description=str(schema.get("description") or name),
+                parameters=dict(schema.get("parameters") or _EMPTY_PARAMETERS),
+                runner="package",
+                effect="read",
+                confirm="never",
+                visibility="always",
+                device_bound=True,
                 execute=None,
             )
         )

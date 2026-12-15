@@ -33,3 +33,11 @@ def split_model_config_default(raw_default: Any) -> tuple[str, str]:
 
 def load_config() -> dict[str, Any]:
     return dict(DEFAULT_CONFIG)
+
+
+def load_config_readonly() -> dict[str, Any]:
+    return load_config()
+
+
+def load_env() -> dict[str, str]:
+    return {}
