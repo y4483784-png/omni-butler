@@ -36,7 +36,13 @@ from app.services.schedule_confirm import (
 )
 from app.services.task_run import UnownedSession, insert_card_action
 
-LOCAL_ACTIONS = ("desktop.open", "desktop.run")
+def _local_actions() -> tuple[str, ...]:
+    from app.agents.tools.registry import package_action_names
+
+    return package_action_names()
+
+
+LOCAL_ACTIONS = _local_actions()
 
 _DENIAL = local_tool_denial(local=True, surface=ServerSurface.WEB) or ""
 _SENTENCE = {

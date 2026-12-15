@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="pele pele-state" viewBox="0 0 974 733" width="974" height="733" style="max-width:100%;height:auto;--_bg:var(--pele-bg,#fff);--_fg:var(--pele-fg,#1f1f1f);--_m:var(--pele-muted,#6e6e6e);--_l:var(--pele-line,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);--_a:var(--pele-surface-alt,#e6e6e6);--_b:var(--pele-border,#8a8a8a);--_c:var(--pele-accent,#5b7bd5);color:var(--_fg);--_fm:var(--pele-font-mono,monospace);font:16px sans-serif;letter-spacing:normal;word-spacing:normal;text-transform:none;direction:ltr;font-family:var(--pele-font,sans-serif)" fill="var(--_fg)" role="graphics-document document" aria-roledescription="state"><style>
+.pele {
+  --pele-bg: #ffffff;
+  --pele-fg: #1c1c1c;
+  --pele-muted: #656565;
+  --pele-line: #808080;
+  --pele-surface: #fcfcfc;
+  --pele-surface-alt: #f1f1f1;
+  --pele-border: #c9c9c9;
+}
+.pele .blue rect { fill: #c3e0ff; }
+.pele .orange rect { fill: #f0d3bf; }
+.pele .purple rect { fill: #e3d5ff; }
+.pele .yellow rect { fill: #f0dcbf; }
+.pele .teal rect { fill: #bfe3df; }
+.pele .tan rect { fill: #e5d9ce; }
+.pele .pink rect { fill: #ffcbe6; }
+.pele .breaks rect {
+  fill: #ffecee !important;
+  stroke: #e72e3b !important;
+  stroke-width: 2.5px !important;
+}
+.pele .breaks text { fill: #cd2834 !important; }
+.pele .mayBreak rect {
+  fill: #fff3e6 !important;
+  stroke: #e8730c !important;
+  stroke-width: 2.5px !important;
+}
+.pele .mayBreak text { fill: #b85a06 !important; }
+.pele .bugPath rect {
+  stroke: #1680f3 !important;
+  stroke-width: 2.5px !important;
+}
+.pele .repeats rect {
+  stroke: #9b35d6 !important;
+  stroke-width: 2.5px !important;
+  stroke-dasharray: 6 3;
+}
+@media (prefers-color-scheme: dark) {
+  .pele {
+    --pele-bg: #1f1f1f;
+    --pele-fg: #f5f5f5;
+    --pele-muted: #acacac;
+    --pele-line: #939393;
+    --pele-surface: #121212;
+    --pele-surface-alt: #2c2c2c;
+    --pele-border: #4e4e4e;
+  }
+  .pele .blue rect { fill: #1b3857; }
+  .pele .orange rect { fill: #573117; }
+  .pele .purple rect { fill: #3c2e57; }
+  .pele .yellow rect { fill: #573d17; }
+  .pele .teal rect { fill: #174641; }
+  .pele .tan rect { fill: #3d3127; }
+  .pele .pink rect { fill: #57233e; }
+  .pele .breaks rect { fill: #2e2021 !important; stroke: #cf2b35 !important; }
+  .pele .breaks text { fill: #ff6463 !important; }
+  .pele .mayBreak rect { fill: #2e2619 !important; stroke: #d0700f !important; }
+  .pele .mayBreak text { fill: #ffa257 !important; }
+  .pele .bugPath rect { stroke: #116dd2 !important; }
+  .pele .repeats rect { stroke: #9a3fcf !important; }
+}
+</style><g class="pele-clusters"><g class="pele-cluster pele-state-composite" data-id="legend"><rect x="265.08" y="8" width="700.53" height="112" rx="10" fill="var(--_a)" fill-opacity="0.5" stroke="var(--_b)"/><path d="M265.08,44H965.61" fill="none" stroke="var(--_b)"/><text class="pele-cluster-label" x="615.34" y="31.6" text-anchor="middle">Legend</text></g></g><g class="pele-edges" fill="none" stroke="var(--_l)" stroke-linecap="round"><g class="pele-edge pele-transition" data-id="edge0"><path d="M218.08,120L218.08,157"/><path class="pele-marker" d="M218.08,164L214.72,156L221.44,156Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge1"><path d="M201.17,208C201.17,217.25 116.94,217.25 116.94,226.5L116.94,270"/><path class="pele-marker" d="M116.94,277L113.58,269L120.3,269Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge2"><path d="M234.99,208C234.99,217.25 319.22,217.25 319.22,226.5L319.22,270"/><path class="pele-marker" d="M319.22,277L315.86,269L322.58,269Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge3"><path d="M116.94,321L116.94,364.5C116.94,371.44 210.08,371.44 210.08,378.38L210.08,383"/><path class="pele-marker" d="M210.08,390L206.72,382L213.44,382Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge4"><path d="M319.22,321L319.22,364.5C319.22,371.44 226.08,371.44 226.08,378.38L226.08,383"/><path class="pele-marker" d="M226.08,390L222.72,382L229.44,382Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge5"><path d="M202.53,434C202.53,468 106.6,468 106.6,502L106.6,560.5"/><path class="pele-marker" d="M106.6,567.5L103.24,559.5L109.96,559.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge6"><path d="M218.53,434C218.53,458.8 236.59,474 266.05,474C295.51,474 313.57,484.64 313.57,502L313.57,560.5"/><path class="pele-marker" d="M313.57,567.5L310.21,559.5L316.93,559.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge7"><path d="M234.53,434C234.53,451.36 280.96,462 356.72,462C432.48,462 478.91,477.2 478.91,502L478.91,560.5"/><path class="pele-marker" d="M478.91,567.5L475.55,559.5L482.27,559.5Z" fill="var(--_l)" stroke="none"/></g><g class="pele-edge pele-transition" data-id="edge8"><path d="M106.6,611.5L106.6,673.5"/><path class="pele-marker" d="M106.6,680.5L103.24,672.5L109.96,672.5Z" fill="var(--_l)" stroke="none"/></g></g><g class="pele-edge-labels" font-size="14"><g class="pele-edge-label" data-id="edge1"><rect x="60.8" y="228.5" width="112.27" height="21" rx="3" fill="var(--_bg)"/><text x="116.94" y="243.9" text-anchor="middle">list the nine tools</text></g><g class="pele-edge-label" data-id="edge2"><rect x="229.62" y="228.5" width="179.21" height="21" rx="3" fill="var(--_bg)"/><text x="319.22" y="243.9" text-anchor="middle">add the three bridge names</text></g><g class="pele-edge-label" data-id="edge3"><rect x="37.84" y="341.5" width="158.19" height="21" rx="3" fill="var(--_bg)"/><text x="116.94" y="356.9" text-anchor="middle">save the call as pending</text></g><g class="pele-edge-label" data-id="edge4"><rect x="240.12" y="341.5" width="158.19" height="21" rx="3" fill="var(--_bg)"/><text x="319.22" y="356.9" text-anchor="middle">save the call as pending</text></g><g class="pele-edge-label" data-id="edge5"><rect x="10" y="511.5" width="193.19" height="21" rx="3" fill="var(--_bg)"/><text x="106.6" y="526.9" text-anchor="middle">leave the confirm call pending</text></g><g class="pele-edge-label" data-id="edge6"><rect x="223.19" y="504" width="180.75" height="36" rx="3" fill="var(--_bg)"/><text text-anchor="middle" xml:space="preserve"><tspan x="313.57" y="517.9">return the error and skip the</tspan><tspan x="313.57" y="535.9">card</tspan></text></g><g class="pele-edge-label" data-id="edge7"><rect x="423.94" y="511.5" width="109.95" height="21" rx="3" fill="var(--_bg)"/><text x="478.91" y="526.9" text-anchor="middle">run the read tool</text></g><g class="pele-edge-label" data-id="edge8"><rect x="34.9" y="632" width="143.39" height="21" rx="3" fill="var(--_bg)"/><text x="106.6" y="647.4" text-anchor="middle">open the confirm card</text></g></g><g class="pele-nodes"><g class="pele-node pele-state blue" data-id="s0" transform="translate(218.08,186)"><rect x="-68.91" y="-22" width="137.82" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Choosing tools</text></g><g class="pele-node pele-state teal" data-id="s1" transform="translate(116.94,299)"><rect x="-72.46" y="-22" width="144.93" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Nine tools listed</text></g><g class="pele-node pele-state teal" data-id="s2" transform="translate(319.22,299)"><rect x="-89.82" y="-22" width="179.63" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Bridge names added</text></g><g class="pele-node pele-state yellow" data-id="s3" transform="translate(218.08,412)"><rect x="-53.34" y="-22" width="106.69" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Call saved</text></g><g class="pele-node pele-state purple" data-id="s4" transform="translate(106.6,589.5)"><rect x="-73.36" y="-22" width="146.72" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Call left pending</text></g><g class="pele-node pele-state tan" data-id="s5" transform="translate(478.91,589.5)"><rect x="-45.34" y="-22" width="90.69" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Tool ran</text></g><g class="pele-node pele-state orange" data-id="s6" transform="translate(313.57,589.5)"><rect x="-65.79" y="-22" width="131.58" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Error returned</text></g><g class="pele-node pele-state purple" data-id="s7" transform="translate(106.6,702.5)"><rect x="-81.8" y="-22" width="163.6" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Confirm card open</text></g><g class="pele-node pele-state-start" data-id="root_start" transform="translate(218.08,113)"><circle r="7" fill="var(--_l)"/></g><g class="pele-node pele-state blue" data-id="lg0" transform="translate(330.87,82)"><rect x="-49.79" y="-22" width="99.58" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Choosing</text></g><g class="pele-node pele-state teal" data-id="lg1" transform="translate(458.01,82)"><rect x="-37.34" y="-22" width="74.69" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Listed</text></g><g class="pele-node pele-state yellow" data-id="lg2" transform="translate(574.03,82)"><rect x="-38.68" y="-22" width="77.36" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Saved</text></g><g class="pele-node pele-state orange" data-id="lg3" transform="translate(686.49,82)"><rect x="-33.78" y="-22" width="67.55" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Error</text></g><g class="pele-node pele-state purple" data-id="lg4" transform="translate(804.26,82)"><rect x="-44" y="-22" width="88" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Confirm</text></g><g class="pele-node pele-state tan" data-id="lg5" transform="translate(918.94,82)"><rect x="-30.67" y="-22" width="61.34" height="44" rx="10" fill="var(--_s)" stroke="var(--_b)"/><text class="pele-label" x="0" y="5.6" text-anchor="middle">Ran</text></g></g></svg>

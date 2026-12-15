@@ -37,41 +37,18 @@ _SECRET_KEYS = frozenset(
         "refresh_token",
     }
 )
-CONFIRM_ONLY = ("mail.send", "errand.place", "desktop.open", "desktop.run")
-_MODEL_TOOL_NAMES = {
-    "mail.send": "mail_send",
-    "errand.place": "errand_place",
-    "desktop.open": "desktop_open",
-    "desktop.run": "desktop_run",
-}
-_INTERNAL_TOOL_NAMES = {safe: internal for internal, safe in _MODEL_TOOL_NAMES.items()}
-
-
 def model_tool_name(name: str) -> str:
-    return _MODEL_TOOL_NAMES.get(name, name)
+    from app.agents.tools.registry import model_name_for
+
+    return model_name_for(name)
 
 
 def internal_tool_name(name: str) -> str:
-    return _INTERNAL_TOOL_NAMES.get(name, name)
+    from app.agents.tools.registry import internal_name_for
+
+    return internal_name_for(name)
 
 
-_LOOKUP_WRITES = frozenset({*CONFIRM_ONLY, "calendar"})
-_CALENDAR_WRITES = frozenset(
-    {
-        "create",
-        "update",
-        "cancel",
-        "delete",
-        "rsvp",
-        "choose",
-        "calendar.create",
-        "calendar.update",
-        "calendar.cancel",
-        "calendar.delete",
-        "calendar.rsvp",
-        "calendar.choose",
-    }
-)
 _OUTCOME_TEXT = {"confirm": "已确认", "reject": "已拒绝", "expire": "已过期"}
 
 
@@ -124,6 +101,7 @@ class IllegalPhase(Exception):
 
 _EDGES: dict[tuple[CallState, LoopEvent], CallState] = {
     (CallState.PENDING, LoopEvent.START_READ): CallState.RUNNING,
+    (CallState.PENDING, LoopEvent.SAVE_RESULT): CallState.RESULT,
     (CallState.PENDING, LoopEvent.DENY): CallState.REJECTED,
     (CallState.PENDING, LoopEvent.OPEN_CARDS): CallState.AWAITING_CONFIRM,
     (CallState.RUNNING, LoopEvent.SAVE_RESULT): CallState.RESULT,
@@ -245,44 +223,29 @@ def stored_reasoning(step: TaskStep) -> str:
 
 
 def job_tools(*, constitution: dict, web_constraint: str) -> list[dict]:
-    from app.agents.tools.registry import ensure_builtin_tools, get_tool
+    from app.agents.tools.registry import bridge_tool_defs, model_rows
 
-    ensure_builtin_tools()
-    names = [str(item) for item in (constitution.get("allowed_tools") or [])]
-    names.extend(CONFIRM_ONLY)
-    if web_constraint == "forbid":
-        names = [name for name in names if name not in _WEB]
-    descriptions = {
-        "mail.send": "Prepare a mail message. It is not sent until the person confirms.",
-        "errand.place": "Prepare an errand order. It is not placed until the person confirms.",
-        "desktop.open": "Prepare a desktop open. It does not open until the person confirms.",
-        "desktop.run": "Prepare a desktop run. It does not run until the person confirms.",
-    }
+    del constitution
     listed = []
-    for name in names:
-        spec = get_tool(name)
-        description = spec.description if spec is not None and spec.description else descriptions.get(name, name)
-        parameters = spec.parameters if spec is not None and spec.parameters else {"type": "object"}
+    for row in model_rows(web_constraint):
         listed.append(
             {
                 "type": "function",
                 "function": {
-                    "name": model_tool_name(name),
-                    "description": description,
-                    "parameters": parameters,
+                    "name": row.model_name,
+                    "description": row.description or row.name,
+                    "parameters": row.parameters or {"type": "object"},
                 },
             }
         )
+    listed.extend(bridge_tool_defs())
     return listed
 
 
 def claim_call(name: str, arguments: dict | None) -> bool:
-    if name in CONFIRM_ONLY:
-        return True
-    if name != "calendar":
-        return False
-    action = str((arguments or {}).get("action") or "").strip()
-    return action in _CALENDAR_WRITES
+    from app.agents.tools.registry import needs_confirm
+
+    return needs_confirm(name, arguments)
 
 
 def take_created_hold(db: Session, *, user_id: int, task_id: int, exec_token: str) -> int:
@@ -889,10 +852,12 @@ def note_unknown(db: Session, *, hold: Hold, tool_call_id: str) -> Step | None:
     if call_row.state == CallState.UNKNOWN.value:
         db.rollback()
         return memory
-    if call_row.name in {"desktop.open", "desktop.run"}:
+    from app.agents.tools.registry import is_package_tool, lookup_write_names
+
+    if is_package_tool(call_row.name):
         db.rollback()
         return memory
-    if call_row.name not in _LOOKUP_WRITES:
+    if call_row.name not in lookup_write_names():
         db.rollback()
         return memory
     claim = None
@@ -965,7 +930,9 @@ def reconcile_parked_writes(db: Session, task_run_id: int) -> int:
     )
     for step_row in steps:
         for call_row in _call_rows(db, step_row.id):
-            if call_row.state != CallState.AWAITING_CONFIRM.value or call_row.name not in _LOOKUP_WRITES:
+            from app.agents.tools.registry import lookup_write_names
+
+            if call_row.state != CallState.AWAITING_CONFIRM.value or call_row.name not in lookup_write_names():
                 continue
             token = str(call_row.claim_token or "").strip()
             if not token:
@@ -982,7 +949,9 @@ def reconcile_parked_writes(db: Session, task_run_id: int) -> int:
         marker = "" if claim is None else (claim.remote_request_id or "").strip()
         if claim is None or not marker or claim.status not in {"unknown", "written"}:
             continue
-        if call_row.name in {"desktop.open", "desktop.run"} and claim.status != "written":
+        from app.agents.tools.registry import is_package_tool
+
+        if is_package_tool(call_row.name) and claim.status != "written":
             continue
         if claim.status == "unknown" and not _owner_gone(claim):
             continue
@@ -1257,6 +1226,45 @@ def _save_final(
     return step
 
 
+def record_dispatch_result(db: Session, *, hold: Hold, tool_call_id: str, result: str) -> Literal["model", "again", "stale"]:
+    """Store an argument or handoff refusal as a result. No confirm claim is opened."""
+    job = _lock_execution(db, hold)
+    if job is None:
+        db.rollback()
+        return "stale"
+    found = _find_call(db, job.id, tool_call_id)
+    if found is None:
+        db.rollback()
+        return "stale"
+    step_row, call_row, memory = found
+    if call_row.state != CallState.PENDING.value:
+        db.rollback()
+        return "stale"
+    changed = db.execute(
+        update(ToolCall)
+        .where(ToolCall.id == call_row.id)
+        .where(ToolCall.state == CallState.PENDING.value)
+        .where(exists().where(_holder_match(hold)))
+        .values(state=CallState.RESULT.value, result=redact_result(result))
+    )
+    if int(changed.rowcount or 0) != 1:
+        db.rollback()
+        return "stale"
+    try:
+        step = apply(memory, LoopEvent.SAVE_RESULT, call_id=tool_call_id)
+    except IllegalPhase:
+        db.rollback()
+        return "stale"
+    db.expire(call_row)
+    entered = _store_phase(db, step_row, step.phase)
+    task_run.touch_progress(db, user_id=job.user_id, generation=job.generation)
+    if entered:
+        _clear_due_if_set(db, hold)
+    if not _commit_job(db, job, kind="step", body=step.phase.value):
+        return "stale"
+    return "model" if step.phase is Phase.RESULTS_READY else "again"
+
+
 def _deny_web(db, *, job, hold, step_row, call_row, memory) -> Literal["denied", "stale"]:
     changed = db.execute(
         update(ToolCall)
@@ -1452,7 +1460,9 @@ def _should_open(row: ToolCall, drafts: dict[str, dict]) -> bool:
 def _claim_action(name: str, raw: dict) -> str:
     from app.services.schedule_confirm import canonical_action
 
-    if name in CONFIRM_ONLY:
+    from app.agents.tools.registry import tool_name_is_action
+
+    if tool_name_is_action(name):
         return canonical_action(name)
     return canonical_action(raw.get("action"))
 
@@ -1474,8 +1484,10 @@ def _card_body(
 ) -> dict:
     from app.services.schedule_confirm import ScheduleConfirmClosed, write_parts
 
+    from app.agents.tools.registry import is_package_tool
+
     parts = write_parts(action, raw)
-    if action in {"desktop.open", "desktop.run"}:
+    if is_package_tool(action):
         device_id = parts.get("device_id")
         label = None
         if db is not None and user_id is not None and type(device_id) is int:
@@ -1557,11 +1569,13 @@ def _stored_arguments(name: str, raw: str) -> str:
             return _dump(ErrandOrder.parse(arguments).claim_parts())
         except ErrandOrderError:
             return "{}"
-    if name in CONFIRM_ONLY or claim_call(name, arguments):
+    from app.agents.tools.registry import tool_name_is_action
+
+    if tool_name_is_action(name) or claim_call(name, arguments):
         from app.services.schedule_confirm import ScheduleConfirmClosed, canonical_action, write_parts
 
         try:
-            action = canonical_action(name if name in CONFIRM_ONLY else arguments.get("action"))
+            action = canonical_action(name if tool_name_is_action(name) else arguments.get("action"))
             parts = write_parts(action, arguments)
         except (ScheduleConfirmClosed, ValueError):
             return _dump(_strip(arguments))

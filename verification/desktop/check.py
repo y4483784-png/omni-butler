@@ -60,10 +60,11 @@ def between(text: str, start: str, end: str) -> str:
 def anchors() -> None:
     parts = between(
         read("backend/app/services/schedule_confirm.py"),
-        'if action in {"desktop.open", "desktop.run"}:',
+        "def write_parts(",
         'if action == "errand.place":',
     )
-    require("device_id" in parts, "write_parts omits device_id for a desktop action")
+    require("is_package_tool(action)" in parts, "write_parts does not ask the table for a package tool")
+    require("device_id" in parts, "write_parts omits device_id for a package tool")
 
     perform = between(read("desktop/executor.py"), "def perform(", "def open_with_xdg")
     kind_at = perform.find('license.get("kind") != "armed"')

@@ -35,10 +35,6 @@ _ACTIONS = {
     "calendar.rsvp": "calendar.rsvp",
     "choose": "calendar.choose",
     "calendar.choose": "calendar.choose",
-    "mail.send": "mail.send",
-    "errand.place": "errand.place",
-    "desktop.open": "desktop.open",
-    "desktop.run": "desktop.run",
 }
 
 CONFIRM_DETAIL = {
@@ -70,8 +66,17 @@ def followup_needs_claim(card: dict) -> bool:
     return any(isinstance(item, dict) and item.get("start_at") for item in actions)
 
 
+def _action_map() -> dict[str, str]:
+    from app.agents.tools.registry import always_confirm_names
+
+    mapped = dict(_ACTIONS)
+    for name in always_confirm_names():
+        mapped[name] = name
+    return mapped
+
+
 def canonical_action(value: object) -> str:
-    action = _ACTIONS.get(str(value or "").strip())
+    action = _action_map().get(str(value or "").strip())
     if action is None:
         raise ScheduleConfirmClosed("closed")
     return action
@@ -95,8 +100,10 @@ def parse_card_expiry(value: object) -> datetime | None:
 
 
 def write_parts(action: str, raw: dict | None) -> dict:
+    from app.agents.tools.registry import is_package_tool
+
     body = raw or {}
-    if action in {"desktop.open", "desktop.run"}:
+    if is_package_tool(action):
         return {
             "device_id": _device_id(body.get("device_id")),
             "local_target": _text(body.get("local_target")),
