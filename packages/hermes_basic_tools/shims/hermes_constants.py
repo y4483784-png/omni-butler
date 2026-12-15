@@ -15,7 +15,9 @@ def get_hermes_dir() -> Path:
     return get_hermes_home()
 
 
-def hermes_home_key() -> str:
+def hermes_home_key(path: str | Path | None = None) -> str:
+    if path:
+        return str(path)
     return str(get_hermes_home())
 
 
@@ -26,6 +28,61 @@ def display_hermes_home(home: Path | None = None) -> str:
         return "~/" + home.relative_to(Path.home()).as_posix()
     except ValueError:
         return str(home)
+
+
+def get_process_hermes_home() -> Path:
+    return get_hermes_home()
+
+
+def get_subprocess_home(env: dict[str, str] | None = None) -> str | None:
+    del env
+    return str(Path.home())
+
+
+def get_real_home(env: dict[str, str] | None = None) -> str:
+    del env
+    return str(Path.home())
+
+
+def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
+    if home:
+        return Path(home)
+    return get_hermes_home()
+
+
+def named_profile_home(path: str | Path) -> Path | None:
+    del path
+    return None
+
+
+def project_venv_dir(project_root) -> Path | None:
+    del project_root
+    return None
+
+
+def get_hermes_home_override() -> str | None:
+    return None
+
+
+def _profile_home_path(env: dict[str, str] | None = None) -> str | None:
+    del env
+    return None
+
+
+_PINNED_HOME: Path | None = None
+
+
+def process_hermes_home_is_pinned() -> bool:
+    return _PINNED_HOME is not None
+
+
+def pin_process_hermes_home(path: str | Path | None) -> None:
+    global _PINNED_HOME
+    _PINNED_HOME = None if path is None else Path(path)
+
+
+def get_routing_process_hermes_home() -> Path:
+    return _PINNED_HOME or get_hermes_home()
 
 
 def mkdir_under_hermes_home(path: str | Path) -> Path:
