@@ -1,11 +1,52 @@
-"""Tool registry: name → ToolSpec."""
+"""One tool table. Model names, confirm policy, and argument refusal are read from these rows."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Callable
+import sys
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any, Callable, Literal
 
 from app.agents.harness.types import ToolContext, ToolResult
+
+BASIC_TOOLS = (
+    "read_file",
+    "write_file",
+    "patch",
+    "search_files",
+    "terminal",
+    "process_manage",
+)
+_BASIC = frozenset(BASIC_TOOLS)
+_ORDER = (
+    "kb",
+    "web",
+    "web_fetch",
+    "calendar",
+    "sandbox",
+    "mail.send",
+    "errand.place",
+    "desktop.open",
+    "desktop.run",
+)
+_WEB = frozenset({"web", "web_fetch"})
+_CALENDAR_WRITES = frozenset(
+    {
+        "create",
+        "update",
+        "cancel",
+        "delete",
+        "rsvp",
+        "choose",
+        "calendar.create",
+        "calendar.update",
+        "calendar.cancel",
+        "calendar.delete",
+        "calendar.rsvp",
+        "calendar.choose",
+    }
+)
+_EMPTY_PARAMETERS = {"type": "object"}
 
 
 @dataclass(frozen=True)
@@ -19,26 +60,266 @@ class ToolSpec:
     parameters: dict = field(default_factory=lambda: {"type": "object"})
 
 
-_REGISTRY: dict[str, ToolSpec] = {}
+@dataclass(frozen=True)
+class ToolRow:
+    name: str
+    model_name: str
+    description: str
+    parameters: dict[str, Any]
+    runner: Literal["server", "package"]
+    effect: Literal["read", "write"]
+    confirm: Literal["never", "always", "conditional"]
+    visibility: Literal["always", "deferred"]
+    device_bound: bool
+    execute: Callable[..., Any] | None
+    risk: str = "low"
+    confirm_predicate: Callable[[dict[str, Any]], bool] | None = None
+    pre_dispatch_refusal: Callable[[dict[str, Any]], str | None] | None = None
+
+    @property
+    def local(self) -> bool:
+        return self.runner == "package"
 
 
-def register(spec: ToolSpec) -> None:
-    _REGISTRY[spec.name] = spec
+_REGISTRY: dict[str, ToolRow] = {}
+_READY = False
+_LOADING = False
 
 
-def get_tool(name: str) -> ToolSpec | None:
-    return _REGISTRY.get(name)
+def _row_from_spec(spec: ToolSpec) -> ToolRow:
+    effect: Literal["read", "write"] = "write" if spec.effect == "write" else "read"
+    return ToolRow(
+        name=spec.name,
+        model_name=spec.name,
+        description=spec.description,
+        parameters=spec.parameters or dict(_EMPTY_PARAMETERS),
+        runner="package" if spec.local else "server",
+        effect=effect,
+        confirm="never",
+        visibility="always",
+        device_bound=bool(spec.local),
+        execute=spec.execute,
+        risk=spec.risk,
+    )
 
 
-def all_tools() -> list[ToolSpec]:
-    return list(_REGISTRY.values())
+def register(spec: ToolSpec | ToolRow) -> None:
+    row = spec if isinstance(spec, ToolRow) else _row_from_spec(spec)
+    if row.name in _BASIC and row.visibility != "always":
+        raise ValueError(f"{row.name} stays visible")
+    _REGISTRY[row.name] = row
 
 
 def ensure_builtin_tools() -> None:
-    """Idempotent import of built-in tool modules (registers on import)."""
-    if _REGISTRY:
+    """Idempotent import of built-in tool modules, then the confirm rows.
+
+    Tool modules register themselves on import, before this function runs, so a
+    non-empty registry is not proof the confirm rows and the calendar seal exist.
+    """
+    global _READY, _LOADING
+    if _READY or _LOADING:
         return
-    from app.agents.tools import calendar_tool as _cal  # noqa: F401
-    from app.agents.tools import kb as _kb  # noqa: F401
-    from app.agents.tools import sandbox_tool as _sb  # noqa: F401
-    from app.agents.tools import web as _web  # noqa: F401
+    _LOADING = True
+    try:
+        from app.agents.tools import calendar_tool as _cal  # noqa: F401
+        from app.agents.tools import kb as _kb  # noqa: F401
+        from app.agents.tools import sandbox_tool as _sb  # noqa: F401
+        from app.agents.tools import web as _web  # noqa: F401
+
+        _install_confirm_rows()
+        _seal_calendar()
+        _READY = True
+    finally:
+        _LOADING = False
+
+
+def _install_confirm_rows() -> None:
+    specs = (
+        ("mail.send", "mail_send", "server", False, "Prepare a mail message. It is not sent until the person confirms."),
+        ("errand.place", "errand_place", "server", False, "Prepare an errand order. It is not placed until the person confirms."),
+        ("desktop.open", "desktop_open", "package", True, "Prepare a desktop open. It does not open until the person confirms."),
+        ("desktop.run", "desktop_run", "package", True, "Prepare a desktop run. It does not run until the person confirms."),
+    )
+    for name, model_name, runner, device_bound, description in specs:
+        register(
+            ToolRow(
+                name=name,
+                model_name=model_name,
+                description=description,
+                parameters=dict(_EMPTY_PARAMETERS),
+                runner=runner,  # type: ignore[arg-type]
+                effect="write",
+                confirm="always",
+                visibility="always",
+                device_bound=device_bound,
+                execute=None,
+            )
+        )
+
+
+def _calendar_needs_confirm(arguments: dict[str, Any]) -> bool:
+    action = str((arguments or {}).get("action") or "").strip()
+    return action in _CALENDAR_WRITES
+
+
+def _seal_calendar() -> None:
+    current = _REGISTRY.get("calendar")
+    if current is None:
+        return
+    _REGISTRY["calendar"] = replace(
+        current,
+        confirm="conditional",
+        confirm_predicate=_calendar_needs_confirm,
+    )
+
+
+def get_row(name: str) -> ToolRow | None:
+    ensure_builtin_tools()
+    return _REGISTRY.get(name)
+
+
+def get_tool(name: str) -> ToolRow | None:
+    row = _REGISTRY.get(name)
+    if row is None or row.execute is None:
+        return None
+    return row
+
+
+def all_tools() -> list[ToolRow]:
+    return [row for row in _REGISTRY.values() if row.execute is not None]
+
+
+def model_rows(web_constraint: str) -> list[ToolRow]:
+    ensure_builtin_tools()
+    rows: list[ToolRow] = []
+    for name in _ORDER:
+        row = _REGISTRY.get(name)
+        if row is None or row.visibility != "always":
+            continue
+        if web_constraint == "forbid" and name in _WEB:
+            continue
+        rows.append(row)
+    return rows
+
+
+def deferred_count() -> int:
+    ensure_builtin_tools()
+    return sum(1 for row in _REGISTRY.values() if row.visibility == "deferred")
+
+
+def always_confirm_names() -> tuple[str, ...]:
+    ensure_builtin_tools()
+    return tuple(name for name in _ORDER if (row := _REGISTRY.get(name)) is not None and row.confirm == "always")
+
+
+def package_action_names() -> tuple[str, ...]:
+    ensure_builtin_tools()
+    return tuple(
+        name
+        for name in _ORDER
+        if (row := _REGISTRY.get(name)) is not None and row.runner == "package" and row.confirm == "always"
+    )
+
+
+def lookup_write_names() -> frozenset[str]:
+    ensure_builtin_tools()
+    names = {row.name for row in _REGISTRY.values() if row.confirm == "always"}
+    calendar = _REGISTRY.get("calendar")
+    if calendar is not None and calendar.confirm == "conditional":
+        names.add("calendar")
+    return frozenset(names)
+
+
+def is_package_tool(name: str) -> bool:
+    row = get_row(name)
+    return row is not None and row.runner == "package"
+
+
+def tool_name_is_action(name: str) -> bool:
+    row = get_row(name)
+    return row is not None and row.confirm == "always"
+
+
+def needs_confirm(name: str, arguments: dict | None) -> bool:
+    row = get_row(name)
+    if row is None:
+        return False
+    if row.confirm == "always":
+        return True
+    if row.confirm == "conditional" and row.confirm_predicate is not None:
+        return bool(row.confirm_predicate(arguments or {}))
+    return False
+
+
+def model_name_for(name: str) -> str:
+    row = get_row(name)
+    if row is None:
+        return name
+    return row.model_name
+
+
+def internal_name_for(name: str) -> str:
+    ensure_builtin_tools()
+    for row in _REGISTRY.values():
+        if row.model_name == name and row.model_name != row.name:
+            return row.name
+    return name
+
+
+def bridge_tool_defs() -> list[dict]:
+    if deferred_count() == 0:
+        return []
+    ensure_hermes_path()
+    from tools.tool_search_catalog import TOOL_CALL_NAME, TOOL_DESCRIBE_NAME, TOOL_SEARCH_NAME
+
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": name,
+                "parameters": dict(_EMPTY_PARAMETERS),
+            },
+        }
+        for name in (TOOL_SEARCH_NAME, TOOL_DESCRIBE_NAME, TOOL_CALL_NAME)
+    ]
+
+
+def ensure_hermes_path() -> None:
+    root = Path(__file__).resolve().parents[4]
+    vendor = root / "packages" / "hermes_basic_tools" / "vendor"
+    shims = root / "packages" / "hermes_basic_tools" / "shims"
+    for path in (str(shims), str(vendor)):
+        if path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
+
+
+def dispatch_refusal(name: str, arguments: dict | None) -> str | None:
+    """Error JSON to store instead of a claim, or None when the call may proceed."""
+    row = get_row(name)
+    if row is None:
+        return None
+    args = arguments if isinstance(arguments, dict) else {}
+    if row.pre_dispatch_refusal is not None:
+        refused = row.pre_dispatch_refusal(args)
+        if isinstance(refused, str) and refused:
+            return refused
+    if row.confirm == "never" and row.runner != "package":
+        return None
+    return _schema_refusal(row, args)
+
+
+def _schema_refusal(row: ToolRow, arguments: dict) -> str | None:
+    ensure_hermes_path()
+    from tools.arg_validation import check_tool_args
+    from tools.registry import ToolEntry, builtin_probe
+
+    entry = ToolEntry(
+        name=row.name,
+        toolset="product",
+        schema={"name": row.name, "parameters": row.parameters},
+        handler=builtin_probe,
+    )
+    refusal, _unknown, _valid = check_tool_args(entry, arguments)
+    return refusal

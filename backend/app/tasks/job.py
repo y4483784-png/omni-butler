@@ -651,15 +651,27 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
         if CallState(row.state) in TERMINAL:
             continue
         if _remote_marker(db, row):
-            if row.name in {"desktop.open", "desktop.run"}:
+            from app.agents.tools.registry import is_package_tool
+
+            if is_package_tool(row.name):
                 from app.services.loop_round import lookup_desktop_write
 
                 return lookup_desktop_write(db, hold=hold, tool_call_id=row.tool_call_id)
             return _lookup_armed(db, hold, row)
+        arguments = _load(row.arguments)
+        from app.agents.tools.registry import dispatch_refusal
+
+        refusal = dispatch_refusal(row.name, arguments)
+        if refusal is not None:
+            from app.services.loop_round import record_dispatch_result
+
+            outcome = record_dispatch_result(db, hold=hold, tool_call_id=row.tool_call_id, result=refusal)
+            if outcome == "stale":
+                return "leave"
+            return outcome
         rejection = _reject_uninvoked(db, row, int(job.user_id))
         if rejection is not None:
             return _stored(db, hold, row.tool_call_id, rejection, rejected=True)
-        arguments = _load(row.arguments)
         if claim_call(row.name, arguments):
             continue
         if row.state == CallState.RUNNING.value and row.tool_call_id in drafts:
@@ -734,7 +746,9 @@ def _stored(db, hold, tool_call_id: str, result: str, *, rejected: bool) -> str:
 def _reject_uninvoked(db, row: ToolCall, user_id: int) -> str | None:
     from app.services.loop_round import claim_call, desktop_device_label
 
-    if row.name in {"desktop.open", "desktop.run"}:
+    from app.agents.tools.registry import is_package_tool
+
+    if is_package_tool(row.name):
         if (row.claim_token or "").strip():
             return None
         device_id = _load(row.arguments).get("device_id")

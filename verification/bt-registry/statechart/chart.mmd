@@ -1,0 +1,43 @@
+---
+title: "One tool table"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Choosing
+    lg1: Listed
+    lg2: Saved
+    lg3: Error
+    lg4: Confirm
+    lg5: Ran
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 yellow
+  class lg3 orange
+  class lg4 purple
+  class lg5 tan
+  s0: Choosing tools
+  s1: Nine tools listed
+  s2: Bridge names added
+  s3: Call saved
+  s4: Call left pending
+  s5: Tool ran
+  s6: Error returned
+  s7: Confirm card open
+  [*] --> s0
+  s0 --> s1: list the nine tools
+  s0 --> s2: add the three bridge names
+  s1 --> s3: save the call as pending
+  s2 --> s3: save the call as pending
+  s3 --> s4: leave the confirm call pending
+  s3 --> s6: return the error and skip the card
+  s3 --> s5: run the read tool
+  s4 --> s7: open the confirm card
+  class s0 blue
+  class s1 teal
+  class s2 teal
+  class s3 yellow
+  class s4 purple
+  class s5 tan
+  class s6 orange
+  class s7 purple
