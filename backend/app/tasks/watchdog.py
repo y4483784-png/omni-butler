@@ -106,6 +106,10 @@ def run_sweep() -> None:
 
                 if row.status == "waiting_person" and not row.continuation_due:
                     reconcile_parked_writes(db, int(task_run_id))
+                if row.status == "waiting_resource":
+                    from app.services.desktop_work import repair_desktop_work
+
+                    repair_desktop_work(db, int(task_run_id))
                 dispatch_task(db, int(task_run_id))
             except Exception:
                 logger.exception("dispatch failed task_run_id=%s", task_run_id)

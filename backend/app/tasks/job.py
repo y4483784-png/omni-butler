@@ -650,6 +650,13 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
     for row in rows:
         if CallState(row.state) in TERMINAL:
             continue
+        if row.state == CallState.AWAITING_DESKTOP.value:
+            from app.services.desktop_work import settle_readonly
+
+            outcome = settle_readonly(db, hold, row)
+            if outcome is not None:
+                return outcome
+            continue
         if _remote_marker(db, row):
             from app.agents.tools.registry import is_package_tool
 
@@ -674,6 +681,10 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
             return _stored(db, hold, row.tool_call_id, rejection, rejected=True)
         if claim_call(row.name, arguments):
             continue
+        if row.state == CallState.PENDING.value and _readonly_desktop(row.name, arguments):
+            from app.services.desktop_work import park_readonly
+
+            return park_readonly(db, hold, row, arguments)
         if row.state == CallState.RUNNING.value and row.tool_call_id in drafts:
             continue
         if row.state not in {CallState.PENDING.value, CallState.RUNNING.value}:
@@ -723,6 +734,10 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
             return "leave"
         open_cards(db, hold=hold, step_id=step.id, drafts=drafts or None)
         return "leave"
+    if any(row.state == CallState.AWAITING_DESKTOP.value for row in rows):
+        from app.services.desktop_work import leave_for_desktop
+
+        return leave_for_desktop(db, hold)
     if any(CallState(row.state) not in TERMINAL for row in rows):
         return "leave"
     if observe_ready(db, hold=hold, step_id=step.id):
@@ -743,17 +758,36 @@ def _stored(db, hold, tool_call_id: str, result: str, *, rejected: bool) -> str:
     return "model" if entered else "again"
 
 
+def _readonly_desktop(name: str, arguments: dict) -> bool:
+    from app.agents.tools.registry import get_row, legacy_desktop, needs_confirm
+
+    row = get_row(name)
+    return (
+        row is not None
+        and row.runner == "package"
+        and not legacy_desktop(name)
+        and not needs_confirm(name, arguments)
+    )
+
+
 def _reject_uninvoked(db, row: ToolCall, user_id: int) -> str | None:
+    from app.services.desktop_devices import list_devices
     from app.services.loop_round import claim_call, desktop_device_label
 
-    from app.agents.tools.registry import is_package_tool
+    from app.agents.tools.registry import is_package_tool, legacy_desktop
 
-    if is_package_tool(row.name):
+    if legacy_desktop(row.name):
         if (row.claim_token or "").strip():
             return None
         device_id = _load(row.arguments).get("device_id")
         if type(device_id) is not int or desktop_device_label(db, user_id, device_id) is None:
             return "缺少设备，未打开。"
+        return None
+    if is_package_tool(row.name):
+        if (row.claim_token or "").strip():
+            return None
+        if not list_devices(db, user_id=user_id):
+            return "当前无法执行。"
         return None
     if row.name == "errand.place" and (row.arguments or "").strip() in {"", "{}"}:
         return "订单无效，未执行。"

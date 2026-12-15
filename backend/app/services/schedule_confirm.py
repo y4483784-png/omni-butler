@@ -67,10 +67,10 @@ def followup_needs_claim(card: dict) -> bool:
 
 
 def _action_map() -> dict[str, str]:
-    from app.agents.tools.registry import always_confirm_names
+    from app.agents.tools.registry import registered_confirm_names
 
     mapped = dict(_ACTIONS)
-    for name in always_confirm_names():
+    for name in registered_confirm_names():
         mapped[name] = name
     return mapped
 
@@ -99,10 +99,37 @@ def parse_card_expiry(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
+def _canonical_arguments(body: dict) -> dict:
+    source = body.get("arguments") if isinstance(body.get("arguments"), dict) else body
+    if not isinstance(source, dict):
+        return {}
+    return {
+        key: value
+        for key, value in source.items()
+        if key not in {"device_id", "local_target", "local_args"}
+    }
+
+
+def package_summary(arguments: dict) -> str:
+    bits: list[str] = []
+    path = arguments.get("path") or arguments.get("workdir") or ""
+    if isinstance(path, str) and path.strip():
+        bits.append(path.strip())
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        bits.append(command.strip()[:200])
+    content = arguments.get("content")
+    if isinstance(content, str):
+        bits.append(f"{len(content.encode('utf-8'))} bytes")
+    return " ".join(bits)[:200]
+
+
 def write_parts(action: str, raw: dict | None) -> dict:
-    from app.agents.tools.registry import is_package_tool
+    from app.agents.tools.registry import is_package_tool, legacy_desktop
 
     body = raw or {}
+    if is_package_tool(action) and not legacy_desktop(action):
+        return {"arguments": _canonical_arguments(body)}
     if is_package_tool(action):
         return {
             "device_id": _device_id(body.get("device_id")),
@@ -170,7 +197,15 @@ def write_fingerprint(parts: dict) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def write_scope(user_id: int, parts: dict) -> str:
+def _payload(parts: dict) -> str:
+    return json.dumps(parts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def write_scope(user_id: int, parts: dict, action: str | None = None) -> str:
+    from app.agents.tools.registry import is_package_tool
+
+    if action is not None and is_package_tool(action):
+        return f"desktop:user:{user_id}"
     if "local_target" in parts:
         return f"desktop:user:{user_id}"
     merchant_key = str(parts.get("merchant_key") or "").strip()
@@ -307,7 +342,7 @@ def issue_schedule_claim(
     action = canonical_action(action)
     parts = write_parts(action, raw)
     fingerprint = write_fingerprint(parts)
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action)
     lock_open_claims(db, user_id, [(action, fingerprint)])
     ids = _owned_live_ids(db, user_id, task_run_ids)
     if not ids:
@@ -322,6 +357,7 @@ def issue_schedule_claim(
                 session_id=session_id,
                 task_run_ids=ids,
                 expires_at=expires_at,
+                payload_json=_payload(parts),
             )
             bound = db.get(ScheduleConfirmClaim, token)
             _emit_claim_token(
@@ -350,7 +386,7 @@ def bind_claim(
     action_name = canonical_action(action)
     parts = write_parts(action_name, raw)
     fingerprint = write_fingerprint(parts)
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action_name)
     lock_open_claims(db, user_id, [(action_name, fingerprint)])
     ids = _owned_live_ids(db, user_id, task_run_ids)
     if not ids:
@@ -363,6 +399,7 @@ def bind_claim(
         session_id=session_id,
         task_run_ids=ids,
         expires_at=expires_at,
+        payload_json=_payload(parts),
     )
 
 
@@ -399,7 +436,7 @@ def continue_from_card(
         action=action_name,
         fingerprint=write_fingerprint(parts),
     )
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action_name)
     expires_at = parse_card_expiry(draft_expires_at())
     for _ in range(2):
         try:
@@ -417,6 +454,7 @@ def continue_from_card(
                 session_id=session_id,
                 task_run_ids=[turn.id],
                 expires_at=expires_at,
+                payload_json=_payload(parts),
             )
             bound = db.get(ScheduleConfirmClaim, token)
             _emit_claim_token(
@@ -505,7 +543,7 @@ def consume_schedule_claim(
     action = canonical_action(action)
     parts = write_parts(action, raw)
     fingerprint = write_fingerprint(parts)
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action)
     key = str(token).strip()
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     claim = (
@@ -578,6 +616,7 @@ def arm_remote_claim(
     exec_token: str | None = None,
     exec_epoch: int | None = None,
     intent_version: int | None = None,
+    device_id: int | None = None,
 ) -> bool:
     """Remember the external key and commit it before the request is sent.
 
@@ -633,7 +672,13 @@ def arm_remote_claim(
                     )
                 )
             )
-            .values(status="unknown", remote_request_id=marker, armed_at=_now(), confirm_until=None)
+            .values(
+                status="unknown",
+                remote_request_id=marker,
+                armed_at=_now(),
+                confirm_until=None,
+                **({} if device_id is None else {"device_id": int(device_id)}),
+            )
         )
         if int(result.rowcount or 0) != 1:
             db.rollback()
@@ -647,6 +692,8 @@ def arm_remote_claim(
     claim.remote_request_id = marker
     claim.armed_at = _now()
     claim.confirm_until = None
+    if device_id is not None:
+        claim.device_id = int(device_id)
     _stamp_claim_phase(db, claim.session_id, claim.token, "unknown")
     _emit_claim(db, claim)
     db.commit()
@@ -962,6 +1009,7 @@ def _bind_open_claim(
     session_id: int,
     task_run_ids: list[int],
     expires_at: datetime | None,
+    payload_json: str = "",
 ) -> tuple[str, datetime | None]:
     unknown = (
         db.query(ScheduleConfirmClaim)
@@ -989,6 +1037,8 @@ def _bind_open_claim(
     )
     if existing is not None and _still_authorized(db, key.user_id, existing):
         _attach(existing, task_run_ids)
+        if payload_json and not (existing.payload_json or "").strip():
+            existing.payload_json = payload_json
         db.flush()
         _stamp_bound_jobs(db, key.user_id, task_run_ids)
         return existing.token, existing.expires_at
@@ -1009,6 +1059,7 @@ def _bind_open_claim(
         scope=scope,
         generation_ids=_dump_ids(task_run_ids),
         intent_version=_job_intent_version(db, key.user_id, task_run_ids),
+        payload_json=payload_json or None,
     )
     db.add(row)
     db.flush()

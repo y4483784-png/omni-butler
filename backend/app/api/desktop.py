@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -11,10 +12,13 @@ from app.core.auth import get_current_user
 from app.core.deps import get_db_scoped
 from app.models.models import User
 from app.services import desktop_devices
+from app.services.desktop_work import claim_work, finish_work, reconcile_work
 from app.services.local_action import (
     LocalClosed,
     commit_local,
+    commit_package,
     finish_local,
+    finish_package,
     parse_local_action,
     propose_local,
 )
@@ -63,6 +67,38 @@ class LocalRequest(BaseModel):
     local_args: list[str] = Field(default_factory=list)
     confirm_token: str = ""
     request_id: str = ""
+    fingerprint: str | None = None
+    tool_result: str | None = None
+    arguments: dict[str, Any] | None = None
+
+
+class WorkClaim(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    device_id: int
+
+
+class WorkReconcile(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    device_id: int
+    inflight_ids: list[str] = Field(default_factory=list)
+    pending_ids: list[str] = Field(default_factory=list)
+
+
+class WorkFinish(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    device_id: int
+    request_id: str = ""
+    tool_result: str | None = None
+
+
+def _package_branch(action: str) -> bool:
+    from app.agents.tools.registry import get_row, legacy_desktop
+
+    row = get_row(action)
+    return row is not None and row.runner == "package" and not legacy_desktop(action)
 
 
 def _recognized(header: str | None, user_id: int) -> PackageProof:
@@ -112,6 +148,21 @@ def commit(
     current_user: User = Depends(get_current_user),
 ):
     proof = _recognized(_header(request), current_user.id)
+    if _package_branch(body.action):
+        if body.device_id is None:
+            raise HTTPException(status_code=422, detail="缺少设备")
+        try:
+            return commit_package(
+                db,
+                user_id=current_user.id,
+                token=body.confirm_token,
+                action=body.action,
+                fingerprint=body.fingerprint or "",
+                device_id=body.device_id,
+                proof=proof,
+            )
+        except LocalClosed as exc:
+            raise _closed(exc) from None
     try:
         action = parse_local_action(body.action, body.local_target, body.local_args, body.device_id)
         return commit_local(
@@ -133,6 +184,23 @@ def finish(
     current_user: User = Depends(get_current_user),
 ):
     proof = _recognized(_header(request), current_user.id)
+    if _package_branch(body.action):
+        if body.device_id is None:
+            raise HTTPException(status_code=422, detail="缺少设备")
+        try:
+            return finish_package(
+                db,
+                user_id=current_user.id,
+                token=body.confirm_token,
+                request_id=body.request_id,
+                action=body.action,
+                fingerprint=body.fingerprint or "",
+                device_id=body.device_id,
+                tool_result=body.tool_result,
+                proof=proof,
+            )
+        except LocalClosed as exc:
+            raise _closed(exc) from None
     try:
         action = parse_local_action(body.action, body.local_target, body.local_args, body.device_id)
         return finish_local(
@@ -180,3 +248,59 @@ def revoke_device(
     if revoked is None:
         raise HTTPException(status_code=404, detail="设备不存在")
     return {"id": revoked}
+
+
+@router.post("/work/claim")
+def work_claim(
+    body: WorkClaim,
+    request: Request,
+    db: Session = Depends(get_db_scoped),
+    current_user: User = Depends(get_current_user),
+):
+    proof = _recognized(_header(request), current_user.id)
+    try:
+        return claim_work(db, user_id=current_user.id, proof=proof, device_id=body.device_id)
+    except LocalClosed as exc:
+        raise _closed(exc) from None
+
+
+@router.post("/work/reconcile")
+def work_reconcile(
+    body: WorkReconcile,
+    request: Request,
+    db: Session = Depends(get_db_scoped),
+    current_user: User = Depends(get_current_user),
+):
+    proof = _recognized(_header(request), current_user.id)
+    try:
+        return reconcile_work(
+            db,
+            user_id=current_user.id,
+            proof=proof,
+            device_id=body.device_id,
+            inflight_ids=body.inflight_ids,
+            pending_ids=body.pending_ids,
+        )
+    except LocalClosed as exc:
+        raise _closed(exc) from None
+
+
+@router.post("/work/finish")
+def work_finish(
+    body: WorkFinish,
+    request: Request,
+    db: Session = Depends(get_db_scoped),
+    current_user: User = Depends(get_current_user),
+):
+    proof = _recognized(_header(request), current_user.id)
+    try:
+        return finish_work(
+            db,
+            user_id=current_user.id,
+            proof=proof,
+            device_id=body.device_id,
+            request_id=body.request_id,
+            tool_result=body.tool_result,
+        )
+    except LocalClosed as exc:
+        raise _closed(exc) from None

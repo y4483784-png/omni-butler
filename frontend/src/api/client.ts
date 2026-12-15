@@ -143,6 +143,8 @@ export interface ScheduleCard {
   device_label?: string;
   local_target?: string;
   local_args?: string[];
+  fingerprint?: string;
+  summary?: string;
 }
 
 export interface CalendarEventList {
