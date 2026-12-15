@@ -120,6 +120,12 @@ _RESULT_CAP = 128 * 1024
 
 def bound_tool_result(text: str | None) -> str:
     body = "" if text is None else str(text)
+    from app.agents.tools.registry import ensure_hermes_path
+
+    ensure_hermes_path()
+    from agent.redact import redact_sensitive_text
+
+    body = redact_sensitive_text(body, force=True)
     encoded = body.encode("utf-8")
     if len(encoded) <= _RESULT_CAP:
         return body
