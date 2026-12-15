@@ -1,0 +1,60 @@
+---
+title: "Desktop tool result"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Asked
+    lg1: Confirm
+    lg2: Pickup
+    lg3: Running
+    lg4: Result
+    lg5: Stopped
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 teal
+  class lg3 yellow
+  class lg4 tan
+  class lg5 orange
+  s0: The model asks
+  s1: Confirm card
+  s2: Waiting for the desktop
+  s3: No desktop registered
+  s4: Armed on this desktop
+  s5: The work was cancelled
+  s6: This desktop claimed it
+  s7: The model sees the result
+  s8: The desktop is running it
+  s9: The read runs once more
+  s10: The output was lost
+  s11: The result is stored
+  [*] --> s0
+  s0 --> s3: no desktop is registered
+  s0 --> s2: leave the read for the desktop
+  s0 --> s1: ask the person to confirm
+  s1 --> s4: this desktop confirms
+  s2 --> s5: a new message cancels the read
+  s2 --> s6: this desktop picks up the read
+  s4 --> s7: the desktop reports the write
+  s4 --> s8: the desktop starts the write
+  s6 --> s2: the claim is lost before it starts
+  s6 --> s5: a new message cancels the read
+  s6 --> s8: the desktop starts the read
+  s8 --> s9: run the read once more
+  s8 --> s11: the desktop returns the output
+  s8 --> s10: report the output lost
+  s9 --> s10: report the output lost
+  s9 --> s11: the desktop returns the output
+  s11 --> s7: the job keeps the stored output
+  class s0 blue
+  class s1 purple
+  class s2 teal
+  class s3 orange
+  class s4 purple
+  class s5 orange
+  class s6 teal
+  class s7 tan
+  class s8 yellow
+  class s9 yellow
+  class s10 orange
+  class s11 tan

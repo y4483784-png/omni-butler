@@ -78,6 +78,29 @@ WHERE id = :id
   AND (dispatch_token IS NULL OR dispatch_until < :now)
 """
 
+_RESERVE_RESOURCE = """
+UPDATE task_runs
+SET status = 'running',
+    dispatch_token = :token,
+    dispatch_epoch = dispatch_epoch + 1,
+    dispatch_until = :until
+WHERE id = :id
+  AND kind = 'job'
+  AND status = 'waiting_resource'
+  AND continuation_due = true
+  AND exec_token IS NULL
+  AND (dispatch_token IS NULL OR dispatch_until < :now)
+  AND EXISTS (
+    SELECT 1 FROM desktop_work_items
+    WHERE desktop_work_items.task_run_id = task_runs.id
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM desktop_work_items
+    WHERE desktop_work_items.task_run_id = task_runs.id
+      AND desktop_work_items.status IN ('queued', 'claimed')
+  )
+"""
+
 _ADOPT = """
 UPDATE task_runs
 SET exec_token = :worker,
@@ -370,6 +393,15 @@ def reserve_waiting(db: Session, *, task_run_id: int, token: str, now: datetime 
     return int(result.rowcount or 0)
 
 
+def reserve_resource(db: Session, *, task_run_id: int, token: str, now: datetime | None = None) -> int:
+    moment, until = _window(now)
+    result = db.execute(
+        text(_RESERVE_RESOURCE),
+        {"id": int(task_run_id), "token": token, "now": moment, "until": until},
+    )
+    return int(result.rowcount or 0)
+
+
 def adopt(
     db: Session,
     *,
@@ -398,12 +430,12 @@ def adopt(
 
 def dispatch_task(db: Session, task_run_id: int, *, now: datetime | None = None) -> int:
     token = uuid4().hex
-    for attempt in (reserve_idle, retire_holder, reserve_waiting):
+    for attempt in (reserve_idle, retire_holder, reserve_waiting, reserve_resource):
         matched = attempt(db, task_run_id=int(task_run_id), token=token, now=now)
         if matched != 1:
             db.rollback()
             continue
-        if attempt is reserve_waiting:
+        if attempt is reserve_waiting or attempt is reserve_resource:
             row = db.get(TaskRun, int(task_run_id))
             if row is not None:
                 publish_event(

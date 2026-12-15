@@ -47,6 +47,7 @@ _CALENDAR_WRITES = frozenset(
     }
 )
 _EMPTY_PARAMETERS = {"type": "object"}
+LEGACY_DESKTOP = frozenset({"desktop.open", "desktop.run"})
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,21 @@ def deferred_count() -> int:
 def always_confirm_names() -> tuple[str, ...]:
     ensure_builtin_tools()
     return tuple(name for name in _ORDER if (row := _REGISTRY.get(name)) is not None and row.confirm == "always")
+
+
+def registered_confirm_names() -> tuple[str, ...]:
+    ensure_builtin_tools()
+    names = list(always_confirm_names())
+    seen = set(names)
+    for name, row in _REGISTRY.items():
+        if row.confirm == "always" and name not in seen:
+            names.append(name)
+            seen.add(name)
+    return tuple(names)
+
+
+def legacy_desktop(name: str) -> bool:
+    return name in LEGACY_DESKTOP
 
 
 def package_action_names() -> tuple[str, ...]:

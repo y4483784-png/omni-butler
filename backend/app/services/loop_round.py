@@ -63,6 +63,7 @@ class CallState(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
     AWAITING_CONFIRM = "awaiting_confirm"
+    AWAITING_DESKTOP = "awaiting_desktop"
     RESULT = "result"
     REJECTED = "rejected"
     EXPIRED = "expired"
@@ -93,6 +94,7 @@ class LoopEvent(str, Enum):
     EXPIRE = "expire"
     CANCEL_CALL = "cancel_call"
     NOTE_UNKNOWN = "note_unknown"
+    PARK_DESKTOP = "park_desktop"
 
 
 class IllegalPhase(Exception):
@@ -104,6 +106,7 @@ _EDGES: dict[tuple[CallState, LoopEvent], CallState] = {
     (CallState.PENDING, LoopEvent.SAVE_RESULT): CallState.RESULT,
     (CallState.PENDING, LoopEvent.DENY): CallState.REJECTED,
     (CallState.PENDING, LoopEvent.OPEN_CARDS): CallState.AWAITING_CONFIRM,
+    (CallState.PENDING, LoopEvent.PARK_DESKTOP): CallState.AWAITING_DESKTOP,
     (CallState.RUNNING, LoopEvent.SAVE_RESULT): CallState.RESULT,
     (CallState.RUNNING, LoopEvent.NOTE_UNKNOWN): CallState.UNKNOWN,
     (CallState.RUNNING, LoopEvent.DENY): CallState.REJECTED,
@@ -115,6 +118,8 @@ _EDGES: dict[tuple[CallState, LoopEvent], CallState] = {
     (CallState.PENDING, LoopEvent.CANCEL_CALL): CallState.CANCELLED,
     (CallState.RUNNING, LoopEvent.CANCEL_CALL): CallState.CANCELLED,
     (CallState.AWAITING_CONFIRM, LoopEvent.CANCEL_CALL): CallState.CANCELLED,
+    (CallState.AWAITING_DESKTOP, LoopEvent.SAVE_RESULT): CallState.RESULT,
+    (CallState.AWAITING_DESKTOP, LoopEvent.CANCEL_CALL): CallState.CANCELLED,
 }
 
 
@@ -481,7 +486,8 @@ def open_cards(
         db.rollback()
         return ()
     opening_ids = {row.tool_call_id for row in opening}
-    if any(row.tool_call_id not in opening_ids and row.state not in {state.value for state in TERMINAL} for row in rows):
+    settled = {state.value for state in TERMINAL} | {CallState.AWAITING_DESKTOP.value}
+    if any(row.tool_call_id not in opening_ids and row.state not in settled for row in rows):
         db.rollback()
         return ()
     from app.services.calendar import draft_expires_at
@@ -620,7 +626,7 @@ def confirm_call(
     except ScheduleConfirmClosed:
         db.rollback()
         raise
-    if claim.fingerprint != write_fingerprint(parts) or claim.scope != write_scope(user_id, parts):
+    if claim.fingerprint != write_fingerprint(parts) or claim.scope != write_scope(user_id, parts, claim.action):
         db.rollback()
         raise ScheduleConfirmClosed("mismatch")
     call_row = (
@@ -672,7 +678,7 @@ def store_desktop_result(
     call_row: ToolCall,
     request_id: str,
 ) -> bool:
-    text = f"已写入：{request_id}"
+    text = _desktop_result_text(db, call_row, request_id)
     if job.status != "stopped" and call_row.state == CallState.AWAITING_CONFIRM.value:
         memory = _as_step(step_row, _call_rows(db, step_row.id))
         step = apply(memory, LoopEvent.CONFIRM, call_id=call_row.tool_call_id)
@@ -992,7 +998,10 @@ def reconcile_parked_writes(db: Session, task_run_id: int) -> int:
         target = _call_by_id(step, call_row.tool_call_id)
         call_row.state = target.state.value
         marker = (claim.remote_request_id or "").strip()
-        call_row.result = f"已写入：{marker}" if written else "结果未知"
+        if written and claim.result_text is not None:
+            call_row.result = claim.result_text
+        else:
+            call_row.result = f"已写入：{marker}" if written else "结果未知"
         _store_phase(db, step_row, step.phase)
         changed += 1
     if changed == 0:
@@ -1487,7 +1496,21 @@ def _card_body(
     from app.agents.tools.registry import is_package_tool
 
     parts = write_parts(action, raw)
-    if is_package_tool(action):
+    from app.agents.tools.registry import legacy_desktop
+
+    if is_package_tool(action) and not legacy_desktop(action):
+        from app.services.schedule_confirm import package_summary, write_fingerprint
+
+        arguments = parts.get("arguments") if isinstance(parts.get("arguments"), dict) else {}
+        card = {
+            "mode": "desktop",
+            "phase": "draft",
+            "action": action,
+            "confirm_token": token,
+            "fingerprint": write_fingerprint(parts),
+            "summary": package_summary(arguments),
+        }
+    elif is_package_tool(action):
         device_id = parts.get("device_id")
         label = None
         if db is not None and user_id is not None and type(device_id) is int:
@@ -1535,8 +1558,17 @@ def _card_body(
     return card
 
 
+def _desktop_result_text(db: Session, call_row: ToolCall, request_id: str) -> str:
+    claim = None
+    if call_row.claim_token:
+        claim = db.get(ScheduleConfirmClaim, call_row.claim_token)
+    if claim is not None and claim.result_text is not None:
+        return claim.result_text
+    return f"已写入：{request_id}"
+
+
 def _visible(card: dict) -> str:
-    for key in ("title", "subject", "local_target"):
+    for key in ("title", "subject", "summary", "local_target"):
         value = card.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip()

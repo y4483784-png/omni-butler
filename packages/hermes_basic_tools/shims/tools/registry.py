@@ -150,6 +150,12 @@ class ToolRegistry:
                 result.append(entry.schema)
         return result
 
+    def get_max_result_size(self, tool_name: str, default: float | None = None) -> float | None:
+        entry = self._tools.get(tool_name)
+        if entry is None or entry.max_result_size_chars is None:
+            return default
+        return entry.max_result_size_chars
+
     def is_builtin(self, entry: ToolEntry) -> bool:
         return (not entry.toolset.startswith("mcp-")
                 and self._callable_module(entry.handler).partition(".")[0] == "tools")

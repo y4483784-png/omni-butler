@@ -380,11 +380,15 @@ function MessageRow({
                 data-mode="desktop"
                 data-confirm-token={m.scheduleCard.confirm_token ?? ""}
                 data-action={m.scheduleCard.action ?? ""}
+                data-fingerprint={m.scheduleCard.fingerprint ?? ""}
+                data-summary={m.scheduleCard.summary ?? ""}
                 data-local-target={m.scheduleCard.local_target ?? ""}
                 data-local-args={JSON.stringify(m.scheduleCard.local_args ?? [])}
                 data-device-id={String(m.scheduleCard.device_id ?? "")}
               >
-                {m.scheduleCard.device_label} {m.scheduleCard.local_target} {m.scheduleCard.action}
+                {m.scheduleCard.summary
+                  ? m.scheduleCard.summary
+                  : `${m.scheduleCard.device_label ?? ""} ${m.scheduleCard.local_target ?? ""} ${m.scheduleCard.action ?? ""}`}
               </p>
             ) : null}
             {m.content ? (

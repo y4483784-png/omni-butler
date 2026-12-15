@@ -529,6 +529,11 @@ def apply_intent(
     if preview is None or preview.kind != "job" or preview.status not in _OPEN:
         db.rollback()
         return IntentApply(applied=False)
+    parked_work = []
+    if preview.status == "waiting_resource":
+        from app.services.desktop_work import lock_task_work
+
+        parked_work = lock_task_work(db, int(preview.id))
     claims = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.user_id == user_id)
@@ -546,6 +551,10 @@ def apply_intent(
         db.rollback()
         return IntentApply(applied=False)
     if row.status == "waiting_resource":
+        from app.services.desktop_work import cancel_task_work
+
+        if parked_work:
+            cancel_task_work(db, int(row.id))
         _apply_event(db, row, "continue_job")
     from app.models.models import TaskStep, ToolCall
 

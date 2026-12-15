@@ -114,6 +114,9 @@ class ScheduleConfirmClaim(Base):
     intent_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
     armed_at = Column(DateTime, nullable=True)
     confirm_until = Column(DateTime, nullable=True)
+    device_id = Column(Integer, ForeignKey("desktop_devices.id"), nullable=True)
+    payload_json = Column(Text, nullable=True)
+    result_text = Column(Text, nullable=True)
 
 
 TASK_RUN_STATUSES = (
@@ -183,11 +186,20 @@ TOOL_CALL_STATES = (
     "pending",
     "running",
     "awaiting_confirm",
+    "awaiting_desktop",
     "result",
     "rejected",
     "expired",
     "cancelled",
     "unknown",
+)
+
+DESKTOP_WORK_STATUSES = (
+    "queued",
+    "claimed",
+    "done",
+    "failed",
+    "cancelled",
 )
 
 
@@ -666,3 +678,27 @@ class DesktopDevice(Base):
     label = Column(String, nullable=False)
     created_at = Column(DateTime, default=_utcnow)
     revoked_at = Column(DateTime, nullable=True)
+
+
+class DesktopWorkItem(Base):
+    __tablename__ = "desktop_work_items"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ({})".format(", ".join(repr(item) for item in DESKTOP_WORK_STATUSES)),
+            name="ck_desktop_work_items_status",
+        ),
+        UniqueConstraint("tool_call_pk", name="uq_desktop_work_items_tool_call"),
+        Index("ix_desktop_work_items_user_status", "user_id", "status"),
+    )
+    request_id = Column(String, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    device_id = Column(Integer, ForeignKey("desktop_devices.id"), nullable=True)
+    task_run_id = Column(Integer, ForeignKey("task_runs.id"), nullable=False, index=True)
+    tool_call_pk = Column(Integer, ForeignKey("tool_calls.id"), nullable=False)
+    tool_call_id = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    payload_json = Column(Text, nullable=False, default="", server_default=text("''"))
+    status = Column(String, nullable=False, default="queued")
+    result_text = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+    claimed_at = Column(DateTime, nullable=True)

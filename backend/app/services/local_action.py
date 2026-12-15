@@ -115,6 +115,17 @@ def parse_local_action(
     return LocalAction(name, device_id, target, args)
 
 
+_RESULT_CAP = 128 * 1024
+
+
+def bound_tool_result(text: str | None) -> str:
+    body = "" if text is None else str(text)
+    encoded = body.encode("utf-8")
+    if len(encoded) <= _RESULT_CAP:
+        return body
+    return encoded[:_RESULT_CAP].decode("utf-8", errors="ignore")
+
+
 def _require_proof(proof: PackageProof, device_id: int) -> None:
     if not isinstance(proof, PackageProof):
         raise LocalClosed(403, _DENIAL)
@@ -211,7 +222,7 @@ def commit_local(
     key = str(token).strip()
     parts = write_parts(action.action, action.as_claim())
     fingerprint = write_fingerprint(parts)
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action.action)
     label = _live_label(db, user_id, action.device_id)
     claim = (
         db.query(ScheduleConfirmClaim)
@@ -250,6 +261,143 @@ def commit_local(
     return _license("armed", armed, action, label)
 
 
+def _stored_arguments(claim: ScheduleConfirmClaim) -> dict:
+    try:
+        parsed = json.loads(claim.payload_json or "")
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    arguments = parsed.get("arguments")
+    return arguments if isinstance(arguments, dict) else {}
+
+
+def _package_license(kind: str, request_id: str, action: str, device_id: int, label: str, arguments: dict) -> dict:
+    return {
+        "kind": kind,
+        "request_id": request_id,
+        "device_id": device_id,
+        "device_label": label,
+        "action": action,
+        "arguments": arguments,
+    }
+
+
+def commit_package(
+    db: Session,
+    *,
+    user_id: int,
+    token: str | None,
+    action: str,
+    fingerprint: str,
+    device_id: int,
+    proof: PackageProof,
+) -> dict:
+    from app.agents.tools.registry import get_row, legacy_desktop
+
+    row = get_row(action)
+    if row is None or row.runner != "package" or legacy_desktop(action) or row.confirm == "never":
+        raise LocalClosed(422, "本地动作无效")
+    _require_proof(proof, device_id)
+    set_rls_context(db, user_id)
+    if token is None or str(token).strip() == "":
+        raise LocalClosed(409, CONFIRM_DETAIL["missing"])
+    key = str(token).strip()
+    presented = str(fingerprint or "").strip()
+    label = _live_label(db, user_id, device_id)
+    scope = f"desktop:user:{user_id}"
+    claim = (
+        db.query(ScheduleConfirmClaim)
+        .filter(ScheduleConfirmClaim.token == key)
+        .with_for_update()
+        .one_or_none()
+    )
+    if claim is None or claim.user_id != user_id:
+        db.rollback()
+        raise LocalClosed(409, CONFIRM_DETAIL["closed"])
+    if claim.action != action or claim.scope != scope or claim.fingerprint != presented:
+        db.rollback()
+        raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
+    arguments = _stored_arguments(claim)
+    marker = (claim.remote_request_id or "").strip()
+    if claim.status in {"written", "unknown"}:
+        if claim.device_id != device_id:
+            db.rollback()
+            raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
+        kind = "finished" if claim.status == "written" else "already_armed"
+        db.rollback()
+        return _package_license(kind, marker, action, device_id, label, arguments)
+    try:
+        consume_schedule_claim(db, user_id, key, action=action, raw=json.loads(claim.payload_json or "{}"))
+    except ScheduleConfirmClosed as exc:
+        raise LocalClosed(409, CONFIRM_DETAIL.get(exc.reason, CONFIRM_DETAIL["closed"])) from exc
+    except json.JSONDecodeError as exc:
+        raise LocalClosed(409, CONFIRM_DETAIL["mismatch"]) from exc
+    request_id = str(uuid4())
+    if not arm_remote_claim(db, key, request_id, device_id=device_id):
+        raise LocalClosed(409, CONFIRM_DETAIL["unknown"])
+    set_rls_context(db, user_id)
+    stored = db.get(ScheduleConfirmClaim, key)
+    armed = "" if stored is None else (stored.remote_request_id or "").strip()
+    if armed != request_id or stored is None or stored.device_id != device_id:
+        raise LocalClosed(409, CONFIRM_DETAIL["unknown"])
+    return _package_license("armed", armed, action, device_id, label, _stored_arguments(stored))
+
+
+def finish_package(
+    db: Session,
+    *,
+    user_id: int,
+    token: str | None,
+    request_id: str | None,
+    action: str,
+    fingerprint: str,
+    device_id: int,
+    tool_result: str | None,
+    proof: PackageProof,
+) -> dict:
+    from app.agents.tools.registry import get_row, legacy_desktop
+
+    row = get_row(action)
+    if row is None or row.runner != "package" or legacy_desktop(action):
+        raise LocalClosed(422, "本地动作无效")
+    _require_proof(proof, device_id)
+    set_rls_context(db, user_id)
+    if token is None or str(token).strip() == "":
+        raise LocalClosed(409, CONFIRM_DETAIL["missing"])
+    key = str(token).strip()
+    marker = str(request_id or "").strip()
+    claim = (
+        db.query(ScheduleConfirmClaim)
+        .filter(ScheduleConfirmClaim.token == key)
+        .with_for_update()
+        .one_or_none()
+    )
+    if claim is None or claim.user_id != user_id:
+        db.rollback()
+        raise LocalClosed(409, CONFIRM_DETAIL["closed"])
+    if (
+        claim.action != action
+        or claim.fingerprint != str(fingerprint or "").strip()
+        or claim.scope != f"desktop:user:{user_id}"
+        or claim.device_id != device_id
+        or not marker
+        or (claim.remote_request_id or "").strip() != marker
+    ):
+        db.rollback()
+        raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
+    if claim.status == "written":
+        db.rollback()
+        return {"kind": "finished", "request_id": marker}
+    if claim.status != "unknown":
+        db.rollback()
+        raise LocalClosed(409, CONFIRM_DETAIL["closed"])
+    claim.result_text = bound_tool_result(tool_result)
+    finish_confirm(db, key)
+    _resume_same_job(db, user_id=user_id, token=key, request_id=marker)
+    return {"kind": "finished", "request_id": marker}
+
+
 def finish_local(
     db: Session,
     *,
@@ -267,7 +415,7 @@ def finish_local(
     marker = str(request_id or "").strip()
     parts = write_parts(action.action, action.as_claim())
     fingerprint = write_fingerprint(parts)
-    scope = write_scope(user_id, parts)
+    scope = write_scope(user_id, parts, action.action)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key, ScheduleConfirmClaim.action.in_(LOCAL_ACTIONS))
