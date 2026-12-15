@@ -9,16 +9,23 @@
 
 ## 本轮修订摘要
 
-本轮根据评审反馈与已拍板的产品决定，更新了以下内容：
+本轮仅修订桌面登记识别规则（上一轮已拍板的其余设计全部保留）：
+
+- **去掉“库里有效桌面登记超过一条就全工具报错”的限制**：现有桌面程序在丢失本地凭证后会重新调用 `desktop_devices.enroll` 新增一条 `DesktopDevice`，旧记录不会自动作废，导致同一台电脑下可能留存多条未吊销登记。本轮将规则改为仍按单台电脑使用来设计（不做多台电脑挑选），但不再因历史残留登记超过 1 条而报错；点击确认和常驻 worker 领取免确认任务时，均由当前运行桌面程序携带自己的登记，服务端核验该登记归属当前用户且未作废后就把任务交给它，旧登记直接忽略；仅当桌面程序没有有效登记或所带登记已作废时才说明当前无法执行。确认核验继续按 `confirm_token` 查记录，核对 `action`、对应原请求的 `fingerprint`（仅含规范参数，发卡时不预写猜测的历史 `device_id`）与电脑编号 `device_id`（首次 `commit` 校验所带登记有效后写入 `claim.device_id`，`finish` 与重复 `commit` 均核对同一 `claim.device_id`）。
+
+<details>
+<summary>上一轮修订摘要（保留项）</summary>
 
 1. **落定两项原待定策略**：空目录白名单改定为“放行当前系统用户本就可访问的普通路径，同时维持 Hermes 原生硬拒绝与受保护写路径拦截（按读/写分别对齐 Hermes 源码）”；只读观测操作（`read_file`、`search_files` 及 `process_manage` 的 `list`/`poll`/`log`/`wait`）不再每次弹确认卡，`handoff` 直接返回拒绝不弹卡，其余写/执行/发输入/杀进程操作保留每次确认。
-2. **明确单设备模型与无确认任务的主动领取通道**：删去多设备挑选分支，按单台已配对桌面设备设计（0 台或多于 1 台均明确报工具错误）；新增 `ToolCall.state = "awaiting_desktop"`、`DesktopWorkItem` 持久化表与常驻 worker 主动领取只读任务的协议（将 `TaskRun` 停在既有 `waiting_resource` 状态，不新增 `TaskRun` 状态），并注明这是新设计。
+2. **明确单机模型与无确认任务的主动领取通道**：不引入多台电脑挑选分支；新增 `ToolCall.state = "awaiting_desktop"`、`DesktopWorkItem` 持久化表与常驻 worker 主动领取只读任务的协议（将 `TaskRun` 停在既有 `waiting_resource` 状态，不新增 `TaskRun` 状态），并注明这是新设计。
 3. **取消短命确认进程，统一收口到单一常驻 worker**：删除 `desktop/confirm_local.py`（不再保留作转发入口），确认卡点击后的执行与后台进程托管全部由常驻 `desktop/tool_worker.py` 承接，并移除涉及旧短命进程的测试项。
 4. **加固后台进程跨崩溃存活、日志落盘与交互输入边界**：worker 每次启动（含首次启动）都执行 `recover_from_checkpoint()` 让后台子进程脱离宿主连带终止且不设置 `is_worker_process() = True`；把 `output_log` 落盘接在 `spawn_local` 的非 PTY 管道分支（不抢在 `if use_pty:` 之前），并修正 `_no_pty_reason` 提示语；明确区分非 PTY 后台命令（启动即写日志文件，崩溃后子进程存活且持续写盘）与 PTY 后台命令（`pty=true` 才允许 `write`/`submit`/`close`，worker 崩溃关闭 master fd 时子进程按 OS 语义收到 SIGHUP/ConPTY 关闭，崩溃前输出靠 tee 日志留存）。
 5. **补齐执行中崩溃的防丢防重机制**：工具执行前先落盘 `inflight` 记录，重启后若仅有开始记录而无结果，只读操作允许自动重做一次（注明为本产品新增，且服务端不因租约过期二次派发避免与本地重放撞车），变更类操作禁止重做并上报结果丢失提示；同时在 `commit_local` 禁止对已处于 `unknown` 的 claim 二次返回 `kind="armed"`。
 6. **收窄确认校验改动面并补齐 `write_scope` 与指纹闭合**：仅取消旧版对 `local_target` 非空的强制校验并将允许动作集合逐步切换为六个新工具；明确 `write_scope` 改按单表判定桌面 scope、指纹按服务端规范 `payload_json` 计算、提交与完成阶段核对 `confirm_token`/`action`/`device_id`/`fingerprint` 并直接读取服务端 `payload_json`。
 7. **纠偏并补全 Hermes 文件拷贝清单、shim 细节、切片独立性与实测加载门**：把不存在的 `utils/atomic_io.py` 修正为 `utils/files.py`（配 `utils/atomic_rename.py` 与 PyYAML 适配），逐项补齐评审查出的全部顶层/懒导入缺口（`pm/shell.py`、`approval/gate.py`、`approval/detection/__init__.py`、`tool_search_catalog.py` 的 `snowballstemmer` 回退、`process_registry.py` 的 `completion_notices`/`session_client_env`、`backends.py` 顶层导入清理、`deferral.py` 的 `toolsets`/`connectors`、`file_tools.py` 的 `registry.register`），理顺各切片独立可合并顺序，并要求用独立环境的真实导入测试验证清单完整无缺。
 8. **补足面向后续 Windows 桌面端的兼容性约束**：保留 Hermes 原生 Windows 分支，禁止硬编码 `python3` 启动名，禁止使用 `os.kill(pid, 0)` 探活而改用 Hermes 跨平台 `_pid_exists` / `pid_exists_stdlib`，纳入 Windows Git Bash 发现与目录 ACL 模块，并为后续 Windows 改造留出 stdio UTF-8 编码备忘。
+
+</details>
 
 ---
 
@@ -77,7 +84,7 @@
 2. **确认校验强依赖 `local_target` 且仅认旧两项，且 `commit_local` 会重放已 `unknown` 许可**：
    - `backend/app/services/local_action.py:39, 90-123`：`LOCAL_ACTIONS = ("desktop.open", "desktop.run")`；`parse_local_action()` 同时强制校验动作名在 `LOCAL_ACTIONS` 中、`device_id` 为整数、`local_target` 非空（`local_target` 是旧版目标路径/程序名，与设备编号 `device_id` 相互独立）。
    - `backend/app/services/local_action.py:216-223`：对已经处于 `unknown` 的 claim 再次调用 `commit_local` 时会重放旧许可，若桌面端不做状态区隔存在重复执行风险。
-   - `backend/app/tasks/job.py:735-743`（`_reject_uninvoked`）只对 `{"desktop.open", "desktop.run"}` 从模型参数 `row.arguments` 读取整数 `device_id` 并检查 `DesktopDevice`；新工具的 Hermes schema 不含 `device_id`，必须改为服务端查表绑定。
+   - `backend/app/tasks/job.py:735-743`（`_reject_uninvoked`）只对 `{"desktop.open", "desktop.run"}` 从模型参数 `row.arguments` 读取整数 `device_id` 并检查 `DesktopDevice`；新工具的 Hermes schema 不含 `device_id`，且 `backend/app/services/desktop_devices.py:21-30` 的 `enroll` 每次重新登记都会新增一条 `DesktopDevice` 而不会自动作废旧行，因此不能靠模型传参绑定，也不能在库中存在多条未作废记录时报错。
 3. **无确认本地只读调用当前没有停靠点**：
    - `backend/app/tasks/job.py:650-713`（`_one_pass`）：凡 `claim_call()` 返回 `False` 的调用都会在服务端直接进 `begin_read` → `_invoke` → `gateway.invoke`，随后被 `local_tool_denial`（`surface.py:20-23`, `gateway.py:182-185`）拒绝，永远到不了桌面端。
    - `backend/app/models/models.py:182-191, 216-217`：`TOOL_CALL_STATES` 的数据库 `CheckConstraint` (`ck_tool_calls_state`) 仅有 8 个值（`pending`, `running`, `awaiting_confirm`, `result`, `rejected`, `expired`, `cancelled`, `unknown`），没有“等待桌面免确认执行”状态；`reconcile_parked_writes`（`loop_round.py:942-968`）也仅处理 `waiting_person` + `awaiting_confirm` + `claim_token`。
@@ -172,17 +179,19 @@ class ToolRow:
 - **表面隔离不变**：所有 `runner="package"` 行等价于旧 `local=True`，`gateway.invoke()` 在 Web 面上仍经 `local_tool_denial` 拒绝执行。
 - **参数校验提前到发卡/派发前**：在 `save_turn` / `_reject_uninvoked` 阶段调用拷贝的 `tools/arg_validation.py`（`check_tool_args` + `flag_unknown_args`）。缺必填参数直接落 `ToolCall.state="result"` 返回错误 JSON 给模型，不建 `ScheduleConfirmClaim` 也不入桌面领活队列。
 
-### 4.2 单设备绑定与确认校验改造（保留全套核验，仅改旧两处）
+### 4.2 单机桌面登记识别与确认校验改造（保留全套核验，仅改旧两处）
 
-#### 单设备绑定模型
+#### 单台电脑的桌面登记识别（认当前运行桌面程序带来的登记）
 
-第一步按**每用户单台已配对桌面设备**设计，不引入多设备选择逻辑：
+第一步按**用户仅在一台电脑上使用桌面端**设计，不引入在多台电脑之间挑选的逻辑。同时考虑现有桌面端实现：当本机保存的凭证丢失时，桌面程序会重新调用 `backend/app/services/desktop_devices.py:enroll` 新增一条 `DesktopDevice`，旧记录不会自动作废，因此同一台电脑在数据库里可能留有多条未作废的登记。按以下规则处理：
 
-- 修改 `backend/app/tasks/job.py:735-743`（`_reject_uninvoked`）：不再从模型参数 `row.arguments` 中读取 `device_id`（Hermes 六个原生 JSON Schema 不含此字段），改为查 `desktop_devices.list_devices(db, user_id=user_id)` 获取当前用户存活的 `DesktopDevice`（`revoked_at IS NULL`）：
-  - **存活设备数为 0**：直接返回工具错误（提示先配对桌面端），不弹确认卡也不入领活队列。
-  - **存活设备数大于 1**：直接返回工具错误（提示先吊销多余设备，只保留一台），**绝不**静默挑选最旧或最新设备。
-  - **存活设备数恰好为 1**：服务端自动将该唯一 `device_id` 绑定到本次 `ScheduleConfirmClaim` 或 `DesktopWorkItem`。
-- 全部 6 个 `device_bound=True` 工具均在全链路强制核验 `device_id`：`_reject_uninvoked`、`ScheduleConfirmClaim` / `DesktopWorkItem`、确认卡展示、`local_action.py`（`_require_proof(proof, device_id)` + `_live_label` 核对未吊销）以及桌面 worker 执行前核对 `device_id == enrolled_device_id`。
+- **派发前前置检查（`backend/app/tasks/job.py:735-743`，`_reject_uninvoked`）**：不再从模型参数 `row.arguments` 读取 `device_id`（Hermes 六个原生 JSON Schema 不含该字段），改为调用 `desktop_devices.list_devices(db, user_id=user_id)` 检查当前用户是否存在有效的 `DesktopDevice`（`revoked_at IS NULL`）：
+  - **有效登记为 0 条**：桌面程序尚未登记或全部登记均已作废，直接返回工具错误（说明当前无法执行），不发确认卡也不入领活队列。
+  - **存在 1 条或多条有效登记**：均正常放行，不在派发阶段按历史记录猜测或挑选某一条 `device_id`；遗留的旧登记忽略，不因此报错。
+- **执行与领活阶段认当前运行桌面程序自带的登记**：
+  - **确认卡通道（`/api/desktop/commit`、`/api/desktop/finish`）**：用户点击确认时，当前运行中的桌面程序（`desktop/main.js` → 常驻 `desktop/tool_worker.py`）附带自身的 `x-omni-package` 凭证（经 `recognize_package` 解析出 `PackageProof(device_id, user_id)`）和本地保存的 `device_id`。服务端校验该登记归属当前用户、未作废（`_live_label`，`revoked_at IS NULL`）且 `req.device_id == proof.device_id`；首次 `commit` 将 claim 从 `open` 转为 `unknown` 时，将 `proof.device_id` 写入 `ScheduleConfirmClaim.device_id`，并把任务交给当前桌面程序执行。库中遗留的其余旧登记忽略，不因此报错。
+  - **只读主动领取通道（`/api/desktop/work/claim`、`/api/desktop/work/reconcile`、`/api/desktop/work/finish`）**：常驻 `desktop/tool_worker.py` 在三个接口上都携带当前桌面程序自身的 `x-omni-package` 凭证与 `device_id`，服务端均先核验该登记归属当前用户、未作废且 `req.device_id == proof.device_id`（遗留旧登记直接忽略，不因此报错）。其中 `work/claim` 将当前用户处于 `status == "queued"` 的 `DesktopWorkItem` 分配给它并记录 `DesktopWorkItem.device_id = proof.device_id`；`work/reconcile` 仅对 `device_id == proof.device_id` 且不在本机 `inflight/` 与 `pending-results/` 中的 `claimed` 记录重置回 `queued` 并清空 `device_id`；`work/finish` 要求 `item.device_id == req.device_id == proof.device_id` 才允许原子结单。
+- **明确拒执行边界**：仅当桌面程序没有登记（服务端查无任何未作废登记，或当前桌面程序本地未持有登记凭证），或者当前桌面程序带来的这条登记已经作废（`revoked_at IS NOT NULL`，注意 `desktop/main.js:93-94, 120-121` 在本地 token 文件仍存在时不会自动重新登记）或不属于当前用户时，服务端/桌面端才拒绝并明确说明当前无法执行。桌面 worker 执行前仍核对响应中的 `device_id == enrolled_device_id`。
 
 #### 确认校验的精确改造点（绝不删空确认校验）
 
@@ -194,10 +203,10 @@ class ToolRow:
    - 取消新工具确认请求中对 `local_target` 非空的强制要求（新工具使用完整结构化 `arguments`，存放在发卡时落库的 claim 记录中）。
    - 允许动作集合改为单表中启用的确认动作集合（迁移期间 Slice 2–3 兼容旧两项，Slice 4 移除 `desktop.open`，Slice 5 移除 `desktop.run`，最终仅保留六个新工具）。
 2. **完整保留并闭合的确认核验**：
-   - `write_parts(action, body)` 对六个新工具返回规范化的 `{"device_id": device_id, "arguments": canonical_args}`；`write_fingerprint()` 对完整规范 `payload_json` 求哈希，保留 `(user_id, action, fingerprint)` 唯一索引对同一请求的去重能力，同时保证不同参数的两次 `write_file` 绝不会撞到同一个 open claim（`models.py:93-100`, `schedule_confirm.py:972-987`）。
+   - `write_parts(action, body)` 对六个新工具返回规范化的 `{"arguments": canonical_args}`（不在发卡时把猜测的历史 `device_id` 混入指纹）；`write_fingerprint()` 对完整规范 `payload_json` 求哈希，保留 `(user_id, action, fingerprint)` 唯一索引对同一请求的去重能力，同时保证不同参数的两次 `write_file` 绝不会撞到同一个 open claim（`models.py:93-100`, `schedule_confirm.py:972-987`）。
    - `write_scope()` 不再靠 `"local_target" in parts` 判定，而是查单表 `is_package_tool(action)` 显式返回 `f"desktop:user:{user_id}"`，避免落入日历 scope 导致 409。
-   - `commit` 与 `finish` 必须按 `confirm_token` 查到对应 `ScheduleConfirmClaim` 记录，依次核对：`claim.action == req.action`、`claim.device_id == req.device_id == proof.device_id`（且设备未吊销）、`claim.scope == f"desktop:user:{user_id}"`、`claim.fingerprint == req.fingerprint`（直接比对已存指纹，不拿客户端传参重算指纹）。
-   - **防二次触发执行**：`commit_local`（`local_action.py:216-223`）仅在 claim 首次由 `open` 转为 `unknown` 时返回 `kind="armed"` 并附带从 `ScheduleConfirmClaim.payload_json` 取出的完整参数；对已处于 `unknown` 的重复点击返回 `kind="already_armed"`（非 armed），桌面 worker 仅对 `kind == "armed"` 且本地不存在同 `request_id` 的 `inflight`/`pending-results` 记录时才启动执行。
+   - `commit` 与 `finish` 必须先核验当前桌面程序带来的登记归属当前用户、未作废且 `req.device_id == proof.device_id`，再按 `confirm_token` 查到对应 `ScheduleConfirmClaim` 记录，依次核对：`claim.user_id == current_user.id`、`claim.action == req.action`、`claim.scope == f"desktop:user:{user_id}"`、`claim.fingerprint == req.fingerprint`（直接比对已存指纹，验证本次确认对应原来那次请求，不拿客户端传参重算指纹）。
+   - **电脑编号绑定与防二次触发执行**：`commit_local`（`local_action.py:216-223`）仅在 claim 首次由 `open` 转为 `unknown` 时，在同一事务内写入 `claim.device_id = proof.device_id` 与 `remote_request_id`，返回 `kind="armed"` 并附带从 `ScheduleConfirmClaim.payload_json` 取出的完整参数；对已处于 `unknown` 或 `written` 的重复 `commit` 及随后的 `finish`，还必须严格核对 `claim.device_id == req.device_id == proof.device_id`（`finish` 同时核对 `claim.remote_request_id == req.request_id`）；重复 `commit` 返回 `kind="already_armed"` / `"finished"`（非 armed），桌面 worker 仅对 `kind == "armed"` 且本地不存在同 `request_id` 的 `inflight`/`pending-results` 记录时才启动执行。
 
 ### 4.3 双通道派发、后端停靠机制与三类故障修复
 
@@ -208,18 +217,18 @@ class ToolRow:
 | 通道 | 适用工具/动作 | 服务端停靠与唤醒机制 | 桌面端触发方式 |
 | --- | --- | --- | --- |
 | **通道 A：确认卡通道** | `write_file`、`patch`、`terminal`（前台与后台）、`process_manage`（`write`/`submit`/`close`/`kill`） | 沿用现有确认流：`ToolCall.state = "awaiting_confirm"`、`TaskRun.status = "waiting_person"`、`open_cards` 发摘要确认卡。 | 用户点击确认 → `desktop/main.js` 通知常驻 `tool_worker.py` 调 `POST /api/desktop/commit` 领 armed license → 执行 → `POST /api/desktop/finish` 回传真实结果并唤醒任务。 |
-| **通道 B：只读主动领取通道**（**本计划新增机制**，Hermes 与当前代码均无） | `read_file`、`search_files`、`process_manage`（`list`/`poll`/`log`/`wait`） | 在 `_one_pass` 进入 `begin_read` 之前新增 `runner == "package" and not needs_confirm` 分支：幂等写入一条 `DesktopWorkItem`（`status="queued"`，绑定单台 `device_id` 与完整参数）、将 `ToolCall.state` 置为新状态 `"awaiting_desktop"`、将 `TaskRun.status` 停靠到既有的 `"waiting_resource"`（不修改锁定的 5 个 `TaskRun` 状态集合），直接 `return "leave"`，**不调用 `open_cards` 也不进入 `gateway.invoke`**。 | 常驻 `desktop/tool_worker.py` 后台线程持 `PackageProof` 认证 token 主动向新接口 `POST /api/desktop/work/claim` 长轮询/轮询领取 `status="queued"` 任务 → 执行 → 调 `POST /api/desktop/work/finish` 原子落库 `DesktopWorkItem.status="done"` + `result_text`，写入 `ToolCall.result`（`state="result"`），并经 `continue_job`（以及扩展 `backend/app/services/resume.py:67-78` 的 `dispatch_task` 支持在只读项全量完成时唤醒 `waiting_resource`）推动任务继续下一轮。 |
+| **通道 B：只读主动领取通道**（**本计划新增机制**，Hermes 与当前代码均无） | `read_file`、`search_files`、`process_manage`（`list`/`poll`/`log`/`wait`） | 在 `_one_pass` 进入 `begin_read` 之前新增 `runner == "package" and not needs_confirm` 分支：幂等写入一条 `DesktopWorkItem`（`status="queued"`，入队时 `device_id` 为空，保存完整参数）、将 `ToolCall.state` 置为新状态 `"awaiting_desktop"`、将 `TaskRun.status` 停靠到既有的 `"waiting_resource"`（不修改锁定的 5 个 `TaskRun` 状态集合），直接 `return "leave"`，**不调用 `open_cards` 也不进入 `gateway.invoke`**。 | 常驻 `desktop/tool_worker.py` 后台线程持当前桌面程序自己的 `PackageProof` 认证 token 与本地 `device_id` 主动向新接口 `POST /api/desktop/work/claim` 长轮询/轮询领取 `status="queued"` 任务（服务端校验登记归属当前用户、未作废且 `req.device_id == proof.device_id` 后，写入 `device_id = proof.device_id` 并置为 `claimed`） → 执行 → 调 `POST /api/desktop/work/finish` 原子落库 `DesktopWorkItem.status="done"` + `result_text`，写入 `ToolCall.result`（`state="result"`），并经 `continue_job`（以及扩展 `backend/app/services/resume.py:67-78` 的 `dispatch_task` 支持在只读项全量完成时唤醒 `waiting_resource`）推动任务继续下一轮。 |
 
 #### 数据库变更（Alembic 迁移 `0027_desktop_tool_io.py`）
 
 1. 更新 `ToolCall.state` 的 `CheckConstraint`（`ck_tool_calls_state`，`backend/app/models/models.py:182-191`）：新增 `"awaiting_desktop"` 状态值。
 2. 在 `ScheduleConfirmClaim`（`backend/app/models/models.py:90-117`）新增三个可空列：
-   - `device_id: Integer | None`（绑定的 `DesktopDevice.id`）
+   - `device_id: Integer | None`（首次 `commit` 时写入当前运行桌面程序带来的 `DesktopDevice.id`；发卡处于 `open` 态时为空）
    - `payload_json: Text | None`（发卡时落库的完整规范化工具参数 JSON）
    - `result_text: Text | None`（确认执行后落库的真实工具输出正文）
 3. 新增只读领活持久化表 `DesktopWorkItem`：
-   - 字段：`request_id`（主键）、`user_id`、`device_id`、`task_run_id`、`tool_call_id`（加唯一约束防同一 `ToolCall` 建两条工作项）、`action`、`payload_json`、`status`（`queued`/`claimed`/`done`/`failed`）、`result_text`、`created_at`、`claimed_at`。
-   - **防双执行与防卡死协同**：每台设备仅有一个活跃常驻 worker，`POST /api/desktop/work/claim` 正常只领取 `status == "queued"` 的记录并置为 `claimed`，不因租约过期在 worker 存活时并发二次派发（避免与本地 `inflight` 恢复撞车）。为闭合“拿到 `work/claim` 响应后、写入 `inflight/{request_id}.json` 前即崩溃”的空档，worker 每次启动恢复时先向 `POST /api/desktop/work/reconcile` 上报本机现存的 `inflight/` 与 `pending-results/` ID 集合：服务端对归属该设备、状态为 `claimed` 且**不在**这两组集合中的只读记录，说明旧 worker 尚未动手便已崩溃，安全重置回 `queued` 重新领取一次（仍守住最多一次重做）；若设备长期失联超时，watchdog 将其置为 `failed` 并拒绝迟到 `work/finish`。
+   - 字段：`request_id`（主键）、`user_id`、`device_id`（可空，入队 `queued` 时为空，`work/claim` 时写入当前桌面程序带来的 `proof.device_id`）、`task_run_id`、`tool_call_id`（加唯一约束防同一 `ToolCall` 建两条工作项）、`action`、`payload_json`、`status`（`queued`/`claimed`/`done`/`failed`）、`result_text`、`created_at`、`claimed_at`。
+   - **防双执行与防卡死协同**：每台电脑仅有一个活跃常驻 worker，`POST /api/desktop/work/claim` 核验当前桌面程序登记归属当前用户且未作废后，只领取归属当前用户且 `status == "queued"` 的记录，记录 `device_id = proof.device_id` 并置为 `claimed`，不因租约过期在 worker 存活时并发二次派发（避免与本地 `inflight` 恢复撞车）。为闭合“拿到 `work/claim` 响应后、写入 `inflight/{request_id}.json` 前即崩溃”的空档，worker 每次启动恢复时先带自身登记向 `POST /api/desktop/work/reconcile` 上报本机现存的 `inflight/` 与 `pending-results/` ID 集合：服务端核验登记有效后，对归属当前用户、`device_id == proof.device_id`、状态为 `claimed` 且**不在**这两组集合中的只读记录，说明旧 worker 尚未动手便已崩溃，安全重置回 `queued` 并清空 `device_id` 重新领取一次（仍守住最多一次重做）；`work/finish` 同样要求登记未作废且 `item.device_id == req.device_id == proof.device_id`；若桌面端未登记、登记已作废或长期失联超时，watchdog 将其置为 `failed` 并拒绝迟到 `work/finish`。
 4. 唤醒与巡检对齐（`resume.py`、`task_run.py`、`watchdog.py`）：
    - `backend/app/services/resume.py:67-78`（`dispatch_task`）当前仅唤醒 `waiting_person`，需扩展为当 `TaskRun.status == "waiting_resource"` 且所有 `awaiting_desktop` 调用已落 `result` 时通过 `continue_job` 唤醒；`apply_intent`（`task_run.py:548-549`）在用户发新消息打断 `waiting_resource` 时须将未完成 `DesktopWorkItem` 标为取消，避免迟到回执污染新轮次。
    - `backend/app/tasks/watchdog.py` 同步巡检 `waiting_resource` + `awaiting_desktop` 任务：若对应 `DesktopWorkItem.status == "done"`（说明 `work/finish` 已落库 `result_text` 但唤醒前崩溃），直接将 `result_text` 写回 `ToolCall.result` 并经 `continue_job` 唤醒。
@@ -227,7 +236,7 @@ class ToolRow:
 #### 参数存放、执行前落盘与三类故障恢复
 
 1. **确认前完整参数不进 DOM**：
-   - `ToolCall.arguments` 与 `ScheduleConfirmClaim.payload_json`（只读通道为 `DesktopWorkItem.payload_json`）保存完整规范化参数；`Message.schedule_card` 与 `ChatWindow.tsx` DOM 仅承载 `confirm_token`、`action`、`device_id`、`device_label`、`fingerprint` 与短摘要 `summary`（路径、行段、字节数、命令前 200 字符）。
+   - `ToolCall.arguments` 与 `ScheduleConfirmClaim.payload_json`（只读通道为 `DesktopWorkItem.payload_json`）保存完整规范化参数；对于六个新工具，`Message.schedule_card` 与 `ChatWindow.tsx` DOM 仅承载 `confirm_token`、`action`、`fingerprint` 与短摘要 `summary`（路径、行段、字节数、命令前 200 字符），不提前猜测写入历史 `device_id`。同步改造桌面端点击链路（`desktop/actions.js`、`desktop/preload.js:30-58` 与 `desktop/main.js:171-175`）：新工具确认卡不再按 `data-device-id` 非空才挂载确认按钮，点击后仅向 `desktop-confirm` 提交 `{confirm_token, action, fingerprint}`，由 `desktop/main.js` 直接转发给常驻 `desktop/tool_worker.py` 并由其自动附带当前运行桌面程序的 `package-token`（`x-omni-package`）与 `loadDeviceId()`（若本地无登记凭证或服务端因已作废拒收，则明确提示当前无法执行）；过渡期内旧 `desktop.open`/`desktop.run` 卡片仍保持原有 `data-device-id`/`data-local-target` 路径直到 Slice 4/5 分别下线。
    - `LocalRequest`（`backend/app/api/desktop.py:56-65`）显式声明 `fingerprint: str | None = None`、`tool_result: str | None = None`、`arguments: dict[str, Any] | None = None`，不再因 `extra="ignore"` 丢弃字段。
 2. **执行前先写 `inflight` 日志，执行后写 `pending-results` 再发 HTTP**：
    - 常驻 `desktop/tool_worker.py` 在真正调用 Hermes 工具**之前**，先以 `utils/files.py:atomic_json_write` 写入 `<state_dir>/inflight/{request_id}.json`（0600 权限，含 `request_id`、`channel`（`confirm`/`work`）、`confirm_token`、`action`、`mutating: bool`、`device_id`、`arguments`、`started_at`）。
@@ -390,10 +399,10 @@ class ToolRow:
 | 切片 | 核心改动 | 独立验收门 |
 | --- | --- | --- |
 | **Slice 1 (`bt-registry`)** | 合并 `registry.py`、`constitution.yaml`、`loop_round.py` 为 `ToolRow` 单表（含 `confirm="never"/"always"/"conditional"` 与 `pre_dispatch_refusal`）；搭建 `packages/hermes_basic_tools/{vendor,shims}` 首批文件：`arg_validation.py`、`arg_coercion.py`、`deferral.py`、`tool_search_catalog.py`（含 `snowballstemmer` stdlib 回退）及对应最小 shims（`tools/registry.py`、`tools/toolsets.py`、`tools/connectors/*`、`agent/model_metadata.py`、`hermes_cli/config*`）；消除散落的 `CONFIRM_ONLY`/`LOCAL_ACTIONS` 硬编码（本片暂仍保留旧桌面工具运行，零行为回归）。 | 全部现有后端单测通过 + 纯净子进程导入冒烟（Slice 1 首批模块）+ 单表/参数校验/0-deferred 静默单测通过。 |
-| **Slice 2 (`bt-io-protocol`)** | Alembic `0027_desktop_tool_io.py`：扩充 `ck_tool_calls_state` 增加 `"awaiting_desktop"`、为 `ScheduleConfirmClaim` 加 `device_id`/`payload_json`/`result_text`、新建 `DesktopWorkItem` 表；扩展 `LocalRequest`；按 4.2 节改造确认校验（**过渡兼容**：对旧 `desktop.open`/`desktop.run` 保留原 `data-local-target`/`data-local-args` 渲染与校验直到 Slice 4/5 下线，对新工具走摘要卡 + `payload_json` + 去 `local_target` 强检，闭合 `write_scope`、指纹核验与 `commit_local` 防 `unknown` 重放 `kind="armed"`）；改造 `_one_pass`（新增 `awaiting_desktop` + `waiting_resource` 分支）、`resume.py:dispatch_task`（支持唤醒 `waiting_resource`）、`_reject_uninvoked`（服务端单设备绑定，0 或 >1 台报错）、`note_unknown`、`store_desktop_result`、`lookup_desktop_write`、`reconcile_parked_writes` 及只读领活接口 `/api/desktop/work/claim`、`/api/desktop/work/reconcile`、`/api/desktop/work/finish`；拷贝 `tools/results.py`、`session_rules/media.py`、`utils/files.py`、`utils/atomic_rename.py`、`utils/spill_safety.py`、`hermes_dir_acl.py`、`shims/hermes_yaml.py`；新增 `desktop/result_outbox.py`（`inflight` + `pending-results`）。 | 旧 `desktop.open`/`desktop.run` 仍可运行零回归 + 正常回传 + `waiting_resource` 唤醒测试 + 故障窗口 A/B/C（含 `work/claim` 后写 `inflight` 前崩溃的 `work/reconcile` 恢复、只读自动重做一次、变更不重做报失联）测试 + 重复 `commit`/`finish` 防双执行测试 + 新工具摘要卡 DOM 不含大载荷测试通过。 |
+| **Slice 2 (`bt-io-protocol`)** | Alembic `0027_desktop_tool_io.py`：扩充 `ck_tool_calls_state` 增加 `"awaiting_desktop"`、为 `ScheduleConfirmClaim` 加 `device_id`/`payload_json`/`result_text`、新建 `DesktopWorkItem` 表；扩展 `LocalRequest`；按 4.2 节改造确认校验与登记识别（**新旧分流过渡兼容**：对旧 `desktop.open`/`desktop.run` 在 `_reject_uninvoked`、`write_parts`、`_card_body`、`commit`/`finish` 与 `data-device-id`/`data-local-target`/`data-local-args` 渲染上保持原按显式 `device_id` 校验与零回归直到 Slice 4/5 下线；对新工具分支实现并单测：`_reject_uninvoked` 仅在用户 0 条有效桌面登记时报错、存在多条未作废历史登记时放行且不提前选设备、发卡摘要不含 `device_id` 且指纹仅含规范 `payload_json`、去 `local_target` 强检、闭合 `write_scope`、`commit`/`work/claim` 时认当前桌面程序带来的有效登记并绑定 `device_id`、`finish`/重复 `commit`/`work/reconcile`/`work/finish` 严格核对已绑定 `device_id` 并阻止对 `unknown` claim 重放 `kind="armed"`）；改造 `_one_pass`（新增 `awaiting_desktop` + `waiting_resource` 分支）、`resume.py:dispatch_task`（支持唤醒 `waiting_resource`）、`note_unknown`、`store_desktop_result`、`lookup_desktop_write`、`reconcile_parked_writes` 及只读领活接口 `/api/desktop/work/claim`、`/api/desktop/work/reconcile`、`/api/desktop/work/finish`；拷贝 `tools/results.py`、`session_rules/media.py`、`utils/files.py`、`utils/atomic_rename.py`、`utils/spill_safety.py`、`hermes_dir_acl.py`、`shims/hermes_yaml.py`；新增 `desktop/result_outbox.py`（`inflight` + `pending-results`）。 | 旧 `desktop.open`/`desktop.run` 仍可运行零回归 + 正常回传 + `waiting_resource` 唤醒测试 + 故障窗口 A/B/C（含 `work/claim` 后写 `inflight` 前崩溃的 `work/reconcile` 恢复、只读自动重做一次、变更不重做报失联）测试 + 重复 `commit`/`finish` 防双执行测试 + 多条未作废旧登记不阻断新工具分支测试 + 新工具摘要卡 DOM 不含大载荷测试通过。 |
 | **Slice 3 (`bt-file-read-search`)** | 拷贝文件安全、脱敏、读追踪、只读/搜索模块与对应 shims；新增常驻 `desktop/tool_worker.py`（由 `desktop/main.js` 按非硬编码 Python 解析拉起，开启通道 B 只读领活线程与 `inflight`/`pending-results`/`file_state` 恢复）；新增 `desktop/path_guard.py`（空清单放行普通路径 + 非空清单强执）；在单表注册免确认的 `read_file` 与 `search_files`（本片暂不依赖尚未拷贝的 `process_registry_checkpoint.py`）。 | 纯净子进程导入冒烟（Slice 1–3 全模块）+ `read_file`/`search_files` 免确认领活端到端单测 + 空/非空白名单测试通过。 |
-| **Slice 4 (`bt-file-write-patch`)** | 接入需确认的 `write_file` 与 `patch`（含 `file_state` 磁盘回水、模糊匹配、自动 lint、受保护文件 `AGENTS.md` 写拒绝）；彻底移除 `desktop.open` 与旧打开探针；更新 `verification/desktop-open` 锚点。 | 写前读/防脏覆盖/跨重启回水/受保护文件写拒绝/V4A 白名单检查测试通过；旧 `desktop.open` 引用清零。 |
-| **Slice 5 (`bt-terminal-process`)** | 拷贝终端、`local` 后端（清理 `backends.py` 非 local 导入）、`pm/shell.py`、`hermes_cli/_subprocess_compat.py`、`process_registry*` 与 `approval/*` 硬底线守卫；接入 `terminal`（`force=True` 跳过弹窗保留硬底线、前台与后台均确认）与 `process_manage`（`list`/`poll`/`log`/`wait` 免确认领活、`write`/`submit`/`close`/`kill` 走确认、`handoff` 直接拒绝不弹卡）；在 `desktop/tool_worker.py` 启动入口挂接 `process_registry.recover_from_checkpoint()`（首次启动也执行）；彻底删除 `desktop/confirm_local.py` 与 `desktop.run`；更新 `test_loop_job.py`（13 工具）与新 TLA+ 规约检查。 | 纯净子进程全量导入测试（全部拷贝模块 + 6 工具冒烟）+ 全套常驻 worker 跨确认/跨崩溃重启进程管理测试 + 大输出截断测试 + TLC 检验全绿；随后执行活体产品验收。 |
+| **Slice 4 (`bt-file-write-patch`)** | 接入需确认的 `write_file` 与 `patch`（含 `file_state` 磁盘回水、模糊匹配、自动 lint、受保护文件 `AGENTS.md` 写拒绝）；同步改造 `ChatWindow.tsx`、`desktop/actions.js`、`desktop/preload.js`、`desktop/main.js` 使新工具确认卡不依赖 `data-device-id` 即可挂确认按钮，点击确认时由 `main.js` 直接发给常驻 `desktop/tool_worker.py` 并自动附带当前桌面程序自己的 `package-token` 与 `loadDeviceId()`（过渡期内仍保留 `desktop.run` 的旧通道直到 Slice 5 下线）；彻底移除 `desktop.open` 与旧打开探针；更新 `verification/desktop-open` 锚点。 | 写前读/防脏覆盖/跨重启回水/受保护文件写拒绝/V4A 白名单检查/无 `data-device-id` 新确认卡点击走 `tool_worker.py` 测试通过；旧 `desktop.open` 引用清零。 |
+| **Slice 5 (`bt-terminal-process`)** | 拷贝终端、`local` 后端（清理 `backends.py` 非 local 导入）、`pm/shell.py`、`hermes_cli/_subprocess_compat.py`、`process_registry*` 与 `approval/*` 硬底线守卫；接入 `terminal`（`force=True` 跳过弹窗保留硬底线、前台与后台均确认）与 `process_manage`（`list`/`poll`/`log`/`wait` 免确认领活、`write`/`submit`/`close`/`kill` 走确认、`handoff` 直接拒绝不弹卡），并将二者加入新确认卡动作清单走 `tool_worker.py`；在 `desktop/tool_worker.py` 启动入口挂接 `process_registry.recover_from_checkpoint()`（首次启动也执行）；彻底删除 `desktop/confirm_local.py` 与 `desktop.run`；更新 `test_loop_job.py`（13 工具）与新 TLA+ 规约检查。 | 纯净子进程全量导入测试（全部拷贝模块 + 6 工具冒烟）+ 全套常驻 worker 跨确认/跨崩溃重启进程管理测试 + 大输出截断测试 + TLC 检验全绿；随后执行活体产品验收。 |
 
 ---
 
@@ -407,9 +416,9 @@ class ToolRow:
    - 0 个 deferred 工具时不暴露 `tool_search`/`tool_describe`/`tool_call`；注入 1 个虚拟 deferred 工具时自动开启且六个基本工具仍保持直出。
    - `arg_validation`：缺必填参数直接返错误不建 claim、不入领活队列。
    - **纯净环境导入冒烟测试**：仅将 `packages/hermes_basic_tools/vendor` 与 `packages/hermes_basic_tools/shims` 加入 `PYTHONPATH`（无 Hermes 仓库），逐一导入清单中全部模块并跑通 6 工具最小调用，验证清单完整无缺。
-2. **单设备绑定、确认核验与安全守卫测试**：
-   - 存活设备数为 0 或大于 1 时均报工具错误不发卡不入队；恰好 1 台存活设备时自动绑定；设备吊销或 `PackageProof.device_id` 不匹配时 `commit`/`finish`/领活均拒绝。
-   - 确认核验：不传 `local_target` 可正常通过；篡改 `confirm_token`、`action`、`device_id` 或 `fingerprint` 任一项均返回 409；执行参数严格来自服务端 `payload_json`；对已 `unknown` claim 重复 `commit` 不再返回 `kind="armed"`。
+2. **桌面登记识别、确认核验与安全守卫测试**：
+   - 仅在桌面程序没有登记（库中 0 条有效记录或本地未带登记凭证）或者所带登记已作废/不属于当前用户时报错或拒绝；当同一用户库中存在 2 条及以上未作废的历史 `DesktopDevice`（模拟本机丢登录态后重新 `enroll`）时，六个新工具仍正常发卡、确认执行与免确认领活，服务端按当前运行桌面程序带来的登记派活并忽略旧登记；`PackageProof.device_id` 与请求 `device_id` 或已绑定 claim / `DesktopWorkItem` 的 `device_id` 不匹配时，`commit`/`finish`/`work/claim`/`work/reconcile`/`work/finish` 均拒绝。
+   - 确认核验：不传 `local_target` 可正常通过；按 `confirm_token` 查记录并核对 `action`、电脑编号 `device_id` 与对应原请求的 `fingerprint`，篡改任一项均返回 409；执行参数严格来自服务端 `payload_json`；对已 `unknown` claim 重复 `commit` 不再返回 `kind="armed"`。
    - `desktop/path_guard.py` 与 Hermes 守卫按读/写精确对齐测试：
      - **空允许清单**：普通用户路径读写均放行；`read_file` 对 Hermes 读拦截目标（设备/proc、Hermes 凭据库、项目 `.env`）拒绝，对普通可读文件放行；`write_file`/`patch` 对系统关键目录（`/etc/hosts`）、密钥（`~/.ssh/id_rsa`、`.env`）以及受保护文件（`AGENTS.md`、`CLAUDE.md`、`SOUL.md`、`.cursorrules`、`.hermes/*`、`~/.ssh/config`、`~/.bashrc`）照旧拒绝。
      - **非空允许清单**：拦截绝对/相对/`~`/`..` 穿越、前缀碰撞（`/tmp/work` vs `/tmp/work2`）、白名单外符号链接、新建父目录逃逸及 V4A 多路径头。
@@ -435,7 +444,7 @@ class ToolRow:
 
 1. **`verification/desktop/DesktopToolIO.tla`**：
    - 建模双通道（确认卡通道 `ScheduleConfirmClaim` + 只读主动领活通道 `DesktopWorkItem`）、`commit_local` 非重复武装、无重复租约派发、`inflight` 启动日志、`pending-results` 出站暂存、worker 崩溃与 watchdog 修复。
-   - 必验不变式：`MutatingSingleExecution`（变更类请求至多执行一次 `perform`，重复 `commit` 与仅有 `inflight` 的崩溃恢复均绝不重做）、`ReadOnlyAtMostOneRetry`（只读请求仅在仅有 `inflight` 崩溃恢复时允许重做一次，且不会与服务端二次派发并发叠加）、`NoFabricatedOutput`（进入模型的 `ToolCall.result` 必来自真实回执或明确失联提示，绝不伪造成功）、`DeviceAffinity`（执行设备恒等于唯一存活设备）、`BasicToolsAlwaysVisible`（六个基本工具永不在 deferred 集合内）。
+   - 必验不变式：`MutatingSingleExecution`（变更类请求至多执行一次 `perform`，重复 `commit` 与仅有 `inflight` 的崩溃恢复均绝不重做）、`ReadOnlyAtMostOneRetry`（只读请求仅在仅有 `inflight` 崩溃恢复时允许重做一次，且不会与服务端二次派发并发叠加）、`NoFabricatedOutput`（进入模型的 `ToolCall.result` 必来自真实回执或明确失联提示，绝不伪造成功）、`DeviceAffinity`（被确认或领取的任务只交给带来归属当前用户且未作废登记的运行中桌面程序，一旦 `commit` / `work/claim` 绑定 `device_id`，`finish` 与重复 `commit` 恒核对同一 `device_id`；遗留的未作废旧登记不阻断执行）、`BasicToolsAlwaysVisible`（六个基本工具永不在 deferred 集合内）。
    - 活性属性：`CrashRecoveryLiveness`（在 `pending-results`、`inflight` 或已落库 `result_text` 状态下，经重启或修复最终收敛）。
 2. **`verification/desktop/ProcessLifecycle.tla`**：
    - 建模后台进程在 `pty=true/false`、`live/detached`、非 PTY 启动即写 `output_log`、worker 崩溃重启（`_jobs_outlive_host=TRUE`）与 `host_start_time` 校验下的状态迁移。
