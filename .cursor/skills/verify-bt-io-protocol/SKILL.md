@@ -59,6 +59,6 @@ The model is one call and at most two live registrations. It does not model the 
 
 The anchors were confirmed at the commit recorded below. Move the confirmation forward only after reading the functions named above and seeing that the model still describes them. If the old desktop names lose their device check, if a repeat commit returns `armed`, if a readonly crash is redone without a bound, or if a new card carries `device_id`, the checker exits 2. That is drift, not a passing run.
 
-Confirmed at `TBD`. The commit that records this line does not change the checked code.
+Confirmed at `8f59c5af5e575fe6accd70978232bebe61acba54`. The commit that records this line does not change the checked code.
 
 For a later edit that did not recheck the model, read `/maintain-formal-verification-skill`.
