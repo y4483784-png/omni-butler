@@ -1469,9 +1469,9 @@ def _should_open(row: ToolCall, drafts: dict[str, dict]) -> bool:
 def _claim_action(name: str, raw: dict) -> str:
     from app.services.schedule_confirm import canonical_action
 
-    from app.agents.tools.registry import tool_name_is_action
+    from app.agents.tools.registry import registered_confirm_names
 
-    if tool_name_is_action(name):
+    if name in registered_confirm_names():
         return canonical_action(name)
     return canonical_action(raw.get("action"))
 

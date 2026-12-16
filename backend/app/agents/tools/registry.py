@@ -323,12 +323,22 @@ def always_confirm_names() -> tuple[str, ...]:
     return tuple(name for name in _ORDER if (row := _REGISTRY.get(name)) is not None and row.confirm == "always")
 
 
+def _tool_named_conditional(row: ToolRow) -> bool:
+    return (
+        row.name == "process_manage"
+        and row.confirm == "conditional"
+        and row.confirm_predicate is not None
+    )
+
+
 def registered_confirm_names() -> tuple[str, ...]:
     ensure_builtin_tools()
     names = list(always_confirm_names())
     seen = set(names)
     for name, row in _REGISTRY.items():
-        if row.confirm == "always" and name not in seen:
+        if name in seen:
+            continue
+        if row.confirm == "always" or _tool_named_conditional(row):
             names.append(name)
             seen.add(name)
     return tuple(names)
@@ -351,7 +361,11 @@ def package_action_names() -> tuple[str, ...]:
 
 def lookup_write_names() -> frozenset[str]:
     ensure_builtin_tools()
-    names = {row.name for row in _REGISTRY.values() if row.confirm == "always"}
+    names = {
+        row.name
+        for row in _REGISTRY.values()
+        if row.confirm == "always" or _tool_named_conditional(row)
+    }
     calendar = _REGISTRY.get("calendar")
     if calendar is not None and calendar.confirm == "conditional":
         names.add("calendar")

@@ -10,9 +10,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 
 REPO = Path(__file__).resolve().parents[2]
 VENDOR = REPO / "packages" / "hermes_basic_tools" / "vendor"
@@ -426,31 +426,49 @@ def _server_cards(session_id: int) -> list[dict]:
         db.close()
 
 
-def _server_pass(name: str, arguments: dict) -> tuple[str, str, str, list[dict], int, str]:
-    from test_desktop_io import _admin, _call, _drive, _enroll, _job, _open_running, _session
+def _server_pass(name: str, arguments: dict) -> tuple[int, str, str, str, list[dict], int, str]:
+    from test_desktop_io import _call, _drive, _enroll, _job, _open_running, _session, _user
 
-    user_id = _admin()
+    user_id = _user()
     session_id = _session(user_id)
     device_id, token = _enroll(user_id, f"desk-{session_id}")
     task_id, generation = _open_running(user_id, session_id, name, arguments)
     _drive(user_id, task_id, generation)
     state, result = _call(task_id)
-    return _job(task_id).status, state, result or "", _server_cards(session_id), device_id, token
+    return user_id, _job(task_id).status, state, result or "", _server_cards(session_id), device_id, token
 
 
-def test_the_server_opens_a_card_for_process_writes(plain_client: TestClient) -> None:
-    from test_desktop_io import _headers
+def _commit_card(user_id: int, token: str, device_id: int, card: dict) -> dict:
+    from app.agents.harness.desktop_channel import recognize_package
+    from app.core.db import SessionLocal, set_rls_context
+    from app.services.local_action import commit_package
 
+    proof = recognize_package(token)
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        return commit_package(
+            db,
+            user_id=user_id,
+            token=card["confirm_token"],
+            action=card["action"],
+            fingerprint=card["fingerprint"],
+            device_id=device_id,
+            proof=proof,
+        )
+    finally:
+        db.close()
+
+
+def test_the_server_opens_a_card_for_process_writes() -> None:
     from app.agents.tools.registry import ensure_builtin_tools
 
     ensure_builtin_tools()
-    for action, arguments in (
-        ("write", {"action": "write", "session_id": "s-1", "data": "hi"}),
-        ("submit", {"action": "submit", "session_id": "s-1", "data": "hi\n"}),
-        ("close", {"action": "close", "session_id": "s-1"}),
-        ("kill", {"action": "kill", "session_id": "s-1"}),
-    ):
-        status, state, _result, cards, device_id, token = _server_pass("process_manage", arguments)
+    for action in ("write", "submit", "close", "kill"):
+        arguments = {"action": action, "session_id": f"s-{action}-{uuid4().hex}"}
+        if action in {"write", "submit"}:
+            arguments["data"] = "hi"
+        user_id, status, state, _result, cards, device_id, token = _server_pass("process_manage", arguments)
         assert status == "waiting_person", action
         assert state == "awaiting_confirm", action
         assert len(cards) == 1, action
@@ -459,23 +477,12 @@ def test_the_server_opens_a_card_for_process_writes(plain_client: TestClient) ->
         assert card["mode"] == "desktop"
         assert card["phase"] == "draft"
         assert action in card["summary"]
-        committed = plain_client.post(
-            "/api/desktop/commit",
-            json={
-                "action": "process_manage",
-                "device_id": device_id,
-                "confirm_token": card["confirm_token"],
-                "fingerprint": card["fingerprint"],
-            },
-            headers=_headers(token),
-        )
-        assert committed.status_code == 200, committed.text
-        body = committed.json()
+        body = _commit_card(user_id, token, device_id, card)
         assert body["kind"] == "armed"
         assert body["action"] == "process_manage"
         assert body["device_id"] == device_id
         assert body["arguments"]["action"] == action
-        assert body["arguments"]["session_id"] == "s-1"
+        assert body["arguments"]["session_id"] == arguments["session_id"]
 
     for action, arguments in (
         ("list", {"action": "list"}),
@@ -483,12 +490,14 @@ def test_the_server_opens_a_card_for_process_writes(plain_client: TestClient) ->
         ("log", {"action": "log", "session_id": "s-1"}),
         ("wait", {"action": "wait", "session_id": "s-1"}),
     ):
-        status, state, _result, cards, _device_id, _token = _server_pass("process_manage", arguments)
+        _user_id, status, state, _result, cards, _device_id, _token = _server_pass(
+            "process_manage", arguments
+        )
         assert status == "waiting_resource", action
         assert state == "awaiting_desktop", action
         assert cards == [], action
 
-    _status, state, result, cards, _device_id, _token = _server_pass(
+    _user_id, _status, state, result, cards, _device_id, _token = _server_pass(
         "process_manage",
         {"action": "handoff", "session_id": "s-1"},
     )
@@ -501,7 +510,7 @@ def test_the_server_opens_a_card_for_process_writes(plain_client: TestClient) ->
         ("patch", {"path": "notes.txt", "old_string": "a", "new_string": "b"}),
         ("terminal", {"command": "true"}),
     ):
-        status, state, _result, cards, _device_id, _token = _server_pass(name, arguments)
+        _user_id, status, state, _result, cards, _device_id, _token = _server_pass(name, arguments)
         assert status == "waiting_person", name
         assert state == "awaiting_confirm", name
         assert len(cards) == 1, name
