@@ -3,6 +3,8 @@
 
 from typing import Any
 
+DEFAULT_SANDBOX_IMAGE = "nousresearch/hermes-sandbox:desktop"
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "",
     "tools": {

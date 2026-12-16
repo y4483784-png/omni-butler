@@ -251,13 +251,13 @@ def test_a_readonly_crash_is_redone_once(tmp_path, monkeypatch):
 def test_desktop_keeps_the_confirm_path_and_resolves_python():
     source = (REPO / "desktop" / "main.js").read_text(encoding="utf-8")
     assert "function pythonExecutable()" in source
-    assert "desktop.confirm_local" in source
+    assert "desktop.confirm_local" not in source
     assert "desktop.tool_worker" in source
     assert 'spawn(pythonExecutable(), ["-m", "desktop.tool_worker"]' in source
     worker = (REPO / "desktop" / "tool_worker.py").read_text(encoding="utf-8")
     assert "os.kill" not in worker
-    assert "process_registry" not in worker
-    assert (REPO / "desktop" / "confirm_local.py").exists()
+    assert "recover_from_checkpoint" in worker
+    assert not (REPO / "desktop" / "confirm_local.py").exists()
 
 
 class _Memory:

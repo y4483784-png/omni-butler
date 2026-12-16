@@ -239,23 +239,16 @@ def _headers(token: str) -> dict[str, str]:
     return {"X-Omni-Package": token}
 
 
-def test_legacy_desktop_still_requires_its_device(probes) -> None:
+def test_removed_desktop_run_is_not_a_legacy_tool(probes) -> None:
     assert probes is None or probes is not None
     user_id = _user()
     _enroll(user_id, "left")
-    right_id, _token = _enroll(user_id, "right")
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
         missing = SimpleNamespace(name="desktop.run", claim_token="", arguments="{}")
-        assert legacy_desktop("desktop.run")
-        assert _reject_uninvoked(db, missing, user_id) == "缺少设备，未打开。"
-        named = SimpleNamespace(
-            name="desktop.run",
-            claim_token="",
-            arguments=json.dumps({"device_id": right_id, "local_target": "/tmp/fixture.txt", "local_args": ["--ok"]}),
-        )
-        assert _reject_uninvoked(db, named, user_id) is None
+        assert legacy_desktop("desktop.run") is False
+        assert _reject_uninvoked(db, missing, user_id) is None
     finally:
         db.close()
 

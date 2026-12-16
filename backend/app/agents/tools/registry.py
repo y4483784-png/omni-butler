@@ -26,11 +26,12 @@ _ORDER = (
     "sandbox",
     "mail.send",
     "errand.place",
-    "desktop.run",
     "read_file",
     "search_files",
     "write_file",
     "patch",
+    "terminal",
+    "process_manage",
 )
 _WEB = frozenset({"web", "web_fetch"})
 _CALENDAR_WRITES = frozenset(
@@ -50,7 +51,7 @@ _CALENDAR_WRITES = frozenset(
     }
 )
 _EMPTY_PARAMETERS = {"type": "object"}
-LEGACY_DESKTOP = frozenset({"desktop.run"})
+LEGACY_DESKTOP = frozenset()
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,7 @@ def ensure_builtin_tools() -> None:
         _install_confirm_rows()
         _install_read_rows()
         _install_write_rows()
+        _install_terminal_rows()
         _seal_calendar()
         _READY = True
     finally:
@@ -143,7 +145,6 @@ def _install_confirm_rows() -> None:
     specs = (
         ("mail.send", "mail_send", "server", False, "Prepare a mail message. It is not sent until the person confirms."),
         ("errand.place", "errand_place", "server", False, "Prepare an errand order. It is not placed until the person confirms."),
-        ("desktop.run", "desktop_run", "package", True, "Prepare a desktop run. It does not run until the person confirms."),
     )
     for name, model_name, runner, device_bound, description in specs:
         register(
@@ -231,6 +232,61 @@ def _install_write_rows() -> None:
 def get_row(name: str) -> ToolRow | None:
     ensure_builtin_tools()
     return _REGISTRY.get(name)
+
+
+_PROCESS_CONFIRM = frozenset({"write", "submit", "close", "kill"})
+_HANDOFF_REFUSAL = (
+    '{"error": "handoff is only available to a running subagent with a live parent; you are not one."}'
+)
+
+
+def _process_needs_confirm(arguments: dict[str, Any]) -> bool:
+    action = str((arguments or {}).get("action") or "").strip()
+    return action in _PROCESS_CONFIRM
+
+
+def _process_refusal(arguments: dict[str, Any]) -> str | None:
+    action = str((arguments or {}).get("action") or "").strip()
+    if action == "handoff":
+        return _HANDOFF_REFUSAL
+    return None
+
+
+def _install_terminal_rows() -> None:
+    ensure_hermes_path()
+    from tools.process_manage_tool import PROCESS_SCHEMA
+    from tools.terminal_tool import TERMINAL_SCHEMA
+
+    register(
+        ToolRow(
+            name="terminal",
+            model_name="terminal",
+            description=str(TERMINAL_SCHEMA.get("description") or "terminal"),
+            parameters=dict(TERMINAL_SCHEMA.get("parameters") or _EMPTY_PARAMETERS),
+            runner="package",
+            effect="write",
+            confirm="always",
+            visibility="always",
+            device_bound=True,
+            execute=None,
+        )
+    )
+    register(
+        ToolRow(
+            name="process_manage",
+            model_name="process_manage",
+            description=str(PROCESS_SCHEMA.get("description") or "process_manage"),
+            parameters=dict(PROCESS_SCHEMA.get("parameters") or _EMPTY_PARAMETERS),
+            runner="package",
+            effect="write",
+            confirm="conditional",
+            visibility="always",
+            device_bound=True,
+            execute=None,
+            confirm_predicate=_process_needs_confirm,
+            pre_dispatch_refusal=_process_refusal,
+        )
+    )
 
 
 def get_tool(name: str) -> ToolRow | None:

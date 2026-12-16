@@ -99,10 +99,49 @@ def paths_for(action: str, arguments: dict | None) -> PathCheck:
                 return PathCheck(paths, True)
             paths.extend(collected[0])
         return PathCheck(paths, False)
+    if action == "terminal":
+        workdir_arg = args.get("workdir")
+        if not isinstance(workdir_arg, str) or not workdir_arg.strip():
+            workdir_arg = "."
+        return PathCheck([workdir_arg], False)
     return PathCheck([], False)
 
 
-def refusal(action: str, arguments: dict | None, roots: list[str], workdir: str) -> str | None:
+def _process_block(arguments: dict | None, roots: list[str], workdir: str, task_id: str | None) -> str | None:
+    args = arguments if isinstance(arguments, dict) else {}
+    action = str(args.get("action") or "").strip()
+    if action in {"", "list", "handoff"}:
+        return None
+    session_id = args.get("session_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        return None
+    from terminal_backends.process_registry import process_registry
+    from tools.process_registry_access import caller_session_key, session_action_allowed
+
+    session = process_registry.get(session_id.strip())
+    if session is None:
+        return None
+    if not session_action_allowed(session, str(task_id or ""), caller_session_key()):
+        return "进程不属于当前任务。"
+    if not roots:
+        return None
+    cwd = session.cwd or "."
+    if not allowed(str(cwd), roots, workdir):
+        return "路径不在允许的目录内。"
+    return None
+
+
+def refusal(
+    action: str,
+    arguments: dict | None,
+    roots: list[str],
+    workdir: str,
+    task_id: str | None = None,
+) -> str | None:
+    if action == "process_manage":
+        blocked = _process_block(arguments, roots, workdir, task_id)
+        if blocked is not None:
+            return blocked
     if not roots:
         return None
     paths, rejected = paths_for(action, arguments)

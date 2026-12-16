@@ -1,0 +1,35 @@
+---
+title: "A background command on this desktop"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Main
+    lg1: Aside
+  }
+  class lg0 blue
+  class lg1 orange
+  s0: This desktop is ready
+  s1: Live terminal
+  s2: Input refused
+  s3: Background command, log open from the start
+  s4: Input accepted on the live terminal
+  s5: Command stopped
+  s6: Worker crashed, the command keeps writing
+  s7: A reused process id was not signaled
+  [*] --> s0
+  s0 --> s1: a live terminal opens
+  s0 --> s2: input is refused
+  s0 --> s3: a background command starts and opens its log
+  s1 --> s4: input is sent to the live terminal
+  s3 --> s5: the command is stopped
+  s3 --> s6: the worker crashes and the command keeps writing
+  s0 --> s7: a reused process id is left alone
+  s6 --> s3: the worker starts again and the command is still there
+  class s0 blue
+  class s1 orange
+  class s2 orange
+  class s3 blue
+  class s4 orange
+  class s5 blue
+  class s6 blue
+  class s7 orange

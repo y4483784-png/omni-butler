@@ -16,7 +16,7 @@ Run this after a change to any of these:
 - `backend/app/api/desktop.py`
 - `backend/app/agents/harness/surface.py`
 - `desktop/executor.py`
-- `desktop/confirm_local.py`
+- `desktop/confirm_local.py` is absent; the check fails if the file returns
 - `desktop/main.js`
 - `desktop/preload.js`
 

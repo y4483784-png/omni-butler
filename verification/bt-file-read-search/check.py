@@ -49,7 +49,8 @@ def anchors() -> None:
     require("write_file" not in rows and "terminal" not in rows, "a later tool is registered in this slice")
     require('confirm="never"' in rows and 'effect="read"' in rows, "the read tools ask for confirmation")
     order = between(registry, "_ORDER = (", "_WEB = ")
-    require(order.find('"desktop.run"') < order.find('"read_file"') < order.find('"search_files"'), "the read tools lead the old table")
+    require('"desktop.run"' not in order, "desktop.run is still in the tool table")
+    require(order.find('"read_file"') < order.find('"search_files"'), "the read tools lost their order")
 
     job = read("backend/app/tasks/job.py")
     one = between(job, "def _one_pass(", "def _stored(")
@@ -79,7 +80,8 @@ def anchors() -> None:
     readonly = between(worker, "_READONLY = ", "def configure_stdio(")
     require("read_file" in readonly and "search_files" in readonly, "the pickup thread lost the read tools")
     require("write_file" not in readonly and "terminal" not in readonly, "the pickup thread runs a later tool")
-    require("os.kill" not in worker and "process_registry" not in worker, "this slice probes liveness or a process registry")
+    require("os.kill" not in worker, "the worker probes liveness with os.kill")
+    require("recover_from_checkpoint" in worker, "the worker does not adopt background processes on startup")
 
     outbox = between(read("desktop/result_outbox.py"), "def recover(", "return {")
     require("if not mutating and not retried:" in outbox, "a crashed read is not retried")
@@ -90,7 +92,7 @@ def anchors() -> None:
 
     main = read("desktop/main.js")
     require("function pythonExecutable()" in main, "the worker launcher is hardcoded")
-    require("desktop.tool_worker" in main and "desktop.confirm_local" in main, "the old confirm path was removed")
+    require("desktop.tool_worker" in main and "desktop.confirm_local" not in main, "confirm_local is still spawned")
 
 
 def write_cfg(directory: Path, flags: dict[str, bool], names: tuple[str, ...]) -> Path:

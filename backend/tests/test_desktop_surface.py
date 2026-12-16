@@ -27,7 +27,7 @@ from app.services.local_action import (
     LOCAL_ACTIONS,
     LocalAction,
     LocalClosed,
-    commit_local,
+    commit_package,
     propose_local,
 )
 from app.services.schedule_confirm import canonical_action, write_parts, write_scope
@@ -38,7 +38,6 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from desktop.confirm_local import confirm_local
 from desktop.executor import perform, run_argv
 
 DENIAL = "服务端执行面是 web，拒绝本地工具"
@@ -95,34 +94,6 @@ def _armed_count() -> int:
     finally:
         db.close()
 
-
-def _propose(
-    client: TestClient,
-    session_id: int,
-    *,
-    action: str = "desktop.run",
-    local_target: str = PROBE,
-    local_args: list[str] | None = None,
-    extra: dict | None = None,
-    token: str,
-) -> dict:
-    proof = recognize_package(token)
-    assert isinstance(proof, PackageProof)
-    os.environ["DESKTOP_DEVICE_ID"] = str(proof.device_id)
-    payload = {
-        "session_id": session_id,
-        "action": action,
-        "device_id": proof.device_id,
-        "local_target": local_target,
-        "local_args": [] if local_args is None else local_args,
-        "desktop": "desktop",
-        "surface": "web",
-    }
-    if extra:
-        payload.update(extra)
-    saved = client.post("/api/desktop/propose", json=payload, headers=_headers(token))
-    assert saved.status_code == 200, saved.text
-    return saved.json()
 
 
 class _Transport:
@@ -311,65 +282,13 @@ def test_string_proof_writes_no_claim(plain_client: TestClient) -> None:
     assert _claim_count() == before
 
 
-def test_spoofed_desktop_header_does_not_arm(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    target = PROBE + ".spoof"
-    before = _claim_count()
-    missing = plain_client.post(
-        "/api/desktop/propose",
-        json={"session_id": session_id, "action": "desktop.run", "local_target": target, "local_args": []},
-    )
-    assert missing.status_code == 403
-    assert missing.json()["detail"] == DENIAL
-    assert _claim_count() == before
-    offered = _propose(plain_client, session_id, local_target=target, token=token)
-    token = offered["confirm_token"]
-    status, remote, scope = _claim(token)
-    assert status == "open"
-    assert remote == ""
-    assert scope == f"desktop:user:{_admin_id()}"
-    opens: list[str] = []
-    spoof = plain_client.post(
-        "/api/desktop/commit",
-        json={
-            "desktop": "desktop",
-            "surface": "desktop",
-            "session_id": session_id,
-            "confirm_token": token,
-            "action": "desktop.run",
-            "local_target": target,
-            "local_args": [],
-        },
-        headers={"X-Omni-Package": "desktop"},
-    )
-    assert spoof.status_code == 403
-    assert spoof.json()["detail"] == DENIAL
-    if isinstance(spoof.json(), dict) and spoof.json().get("kind") == "armed":
-        perform(
-            spoof.json(),
-            open_file=lambda path: opens.append(path),
-            run_program=lambda *_args: opens.append("run"),
-            enrolled_device_id=0,
-        )
-    assert opens == []
-    status, remote, _scope = _claim(token)
-    assert status == "open"
-    assert remote == ""
 
-
-def test_propose_without_device_id_returns_422_and_creates_no_claim(plain_client: TestClient) -> None:
+def test_commit_without_device_id_returns_422_and_creates_no_claim(plain_client: TestClient) -> None:
     token = _enroll(plain_client)
-    session_id = _session()
     before = _claim_count()
     saved = plain_client.post(
-        "/api/desktop/propose",
-        json={
-            "session_id": session_id,
-            "action": "desktop.run",
-            "local_target": PROBE + ".no-device",
-            "local_args": [],
-        },
+        "/api/desktop/commit",
+        json={"confirm_token": "tok", "action": "write_file", "fingerprint": "abc"},
         headers=_headers(token),
     )
     assert saved.status_code == 422
@@ -377,210 +296,16 @@ def test_propose_without_device_id_returns_422_and_creates_no_claim(plain_client
     assert _claim_count() == before
 
 
-def test_offer_device_id_is_sent_unchanged_and_does_not_run(
-    plain_client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    token = _enroll(plain_client)
-    proof = recognize_package(token)
-    assert isinstance(proof, PackageProof)
-    enrolled = proof.device_id
-    monkeypatch.setenv("DESKTOP_DEVICE_ID", str(enrolled))
-    session_id = _session()
-    missing = object()
-
-    def confirm(target: str, device: object) -> tuple[bool, list[tuple[str, object]], list[str], str]:
-        offered = _propose(plain_client, session_id, local_target=target, token=token)
-        offer = {
-            "confirm_token": offered["confirm_token"],
-            "action": offered["action"],
-            "local_target": offered["local_target"],
-            "local_args": list(offered["local_args"]),
-        }
-        if device is not missing:
-            offer["device_id"] = device
-        posted: list[tuple[str, object]] = []
-        opened: list[str] = []
-
-        class Transport:
-            def post(self, path: str, body: dict) -> dict:
-                posted.append((path, body.get("device_id")))
-                saved = plain_client.post(path, json=body, headers=_headers(token))
-                if saved.status_code != 200:
-                    return {"kind": "closed"}
-                return saved.json()
-
-        result = confirm_local(
-            Transport(),
-            offer,
-            open_file=opened.append,
-            run_program=lambda *_args: opened.append("run"),
-        )
-        return result, posted, opened, offered["confirm_token"]
-
-    result, posted, opened, claim_token = confirm(PROBE + ".missing-id", missing)
-    assert posted == [("/api/desktop/commit", None)]
-    assert opened == []
-    assert result is False
-    status, remote, _scope = _claim(claim_token)
-    assert status == "open"
-    assert remote == ""
-
-    result, posted, opened, _claim_token = confirm(PROBE + ".string-id", str(enrolled))
-    assert posted == [("/api/desktop/commit", str(enrolled))]
-    assert opened == []
-    assert result is False
-
-    result, posted, opened, claim_token = confirm(PROBE + ".wrong-id", enrolled + 1)
-    assert posted == [("/api/desktop/commit", enrolled + 1)]
-    assert opened == []
-    assert result is False
-    status, remote, _scope = _claim(claim_token)
-    assert status == "open"
-    assert remote == ""
-
-    result, posted, opened, _claim_token = confirm(PROBE + ".same-id", enrolled)
-    assert posted[0] == ("/api/desktop/commit", enrolled)
-    assert opened == ["run"]
-    assert result is True
 
 
-def test_recognized_package_opens_once(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    offered = _propose(plain_client, session_id, token=token)
-    content, card = _desktop_message(session_id)
-    assert content == "请确认后才会运行。"
-    assert card["mode"] == "desktop"
-    assert card["surface"] == "desktop"
-    assert card["device_id"] == recognize_package(token).device_id
-    assert card["device_label"] == "package"
-    assert card["action"] == "desktop.run"
-    assert card["local_target"] == PROBE
-    calls, open_file, run_program = _open_spy()
-    transport = _Transport(plain_client, token)
-    assert confirm_local(transport, offered, open_file=open_file, run_program=run_program) is True
-    assert calls == [PROBE]
-    audit = (BACKEND / "data" / "harness" / "harness-audit.jsonl").read_text(encoding="utf-8")
-    assert '"server_surface": "desktop"' in audit
-    assert '"tool": "desktop.run"' in audit
-    status, remote, _scope = _claim(offered["confirm_token"])
-    assert status == "written"
-    assert remote
-    assert confirm_local(transport, offered, open_file=open_file, run_program=run_program) is False
-    assert calls == [PROBE]
-    status, remote_again, _scope = _claim(offered["confirm_token"])
-    assert status == "written"
-    assert remote_again == remote
 
 
-def test_other_user_cannot_open_and_owner_still_can(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    target = PROBE + ".owner"
-    offered = _propose(plain_client, session_id, local_target=target, token=token)
-    other = _other_client()
-    other_token = _enroll(other)
-    saved = other.post(
-        "/api/desktop/commit",
-        json={
-            "confirm_token": offered["confirm_token"],
-            "action": "desktop.run",
-            "device_id": offered["device_id"],
-            "local_target": target,
-            "local_args": [],
-        },
-        headers=_headers(other_token),
-    )
-    assert saved.status_code == 409
-    assert saved.json()["detail"] == "这张确认已经失效，未写入。"
-    calls, open_file, run_program = _open_spy()
-    assert calls == []
-    assert confirm_local(_Transport(plain_client, token), offered, open_file=open_file, run_program=run_program) is True
-    assert calls == [target]
 
 
-def test_stopped_generation_does_not_open(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    target = PROBE + ".stopped"
-    offered = _propose(plain_client, session_id, local_target=target, token=token)
-    assert _stop_live(session_id)
-    saved = plain_client.post(
-        "/api/desktop/commit",
-        json={
-            "confirm_token": offered["confirm_token"],
-            "action": "desktop.run",
-            "device_id": offered["device_id"],
-            "local_target": target,
-            "local_args": [],
-        },
-        headers=_headers(token),
-    )
-    assert saved.status_code == 409, saved.text
-    assert saved.json()["detail"] == "这张确认已经失效，未写入。"
-    calls: list[str] = []
-    if saved.status_code == 200:
-        perform(
-            saved.json(),
-            open_file=lambda path: calls.append(path),
-            run_program=lambda *_args: calls.append("run"),
-            enrolled_device_id=offered["device_id"],
-        )
-    assert calls == []
-    status, remote, _scope = _claim(offered["confirm_token"])
-    assert remote == ""
-    assert status != "unknown"
 
 
-def test_stop_after_open_does_not_close(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    target = PROBE + ".finished"
-    offered = _propose(plain_client, session_id, local_target=target, token=token)
-    calls, open_file, run_program = _open_spy()
-    assert confirm_local(
-        _Transport(plain_client, token),
-        offered,
-        open_file=open_file,
-        run_program=run_program,
-    )
-    assert calls == [target]
-    assert _stop_live(session_id)
-    assert calls == [target]
-    status, _remote, _scope = _claim(offered["confirm_token"])
-    assert status == "written"
 
 
-def test_run_starts_the_program_once(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    offered = _propose(
-        plain_client,
-        session_id,
-        action="desktop.run",
-        local_target="/usr/bin/true",
-        local_args=[],
-        token=token,
-    )
-    content, _card = _desktop_message(session_id)
-    assert content == "请确认后才会运行。"
-    opens: list[str] = []
-    runs: list[tuple[str, tuple[str, ...]]] = []
-    assert confirm_local(
-        _Transport(plain_client, token),
-        offered,
-        open_file=lambda path: opens.append(path),
-        run_program=lambda program, args: runs.append((program, tuple(args))),
-    )
-    assert opens == []
-    assert runs == [("/usr/bin/true", ())]
-    assert confirm_local(
-        _Transport(plain_client, token),
-        offered,
-        open_file=lambda path: opens.append(path),
-        run_program=lambda program, args: runs.append((program, tuple(args))),
-    ) is False
-    assert runs == [("/usr/bin/true", ())]
 
 
 def test_blank_device_label_is_rejected_and_a_hostname_enrolls(plain_client: TestClient) -> None:
@@ -679,8 +404,6 @@ def test_two_devices_revoke_independently(
     assert isinstance(live, PackageProof)
     assert live.device_id == right["id"]
     session_id = _session()
-    offered = _propose(plain_client, session_id, local_target=PROBE + ".devices", token=right["token"])
-    assert offered["confirm_token"]
     denied = plain_client.post(
         "/api/desktop/propose",
         json={
@@ -719,11 +442,13 @@ def test_two_devices_revoke_independently(
     db = SessionLocal()
     try:
         with pytest.raises(LocalClosed) as caught:
-            commit_local(
+            commit_package(
                 db,
                 user_id=_admin_id(),
                 token="",
-                action=LocalAction("desktop.run", live.device_id, PROBE + ".blank", ()),
+                action="write_file",
+                fingerprint="",
+                device_id=live.device_id,
                 proof=live,
             )
         assert caught.value.status == 409
@@ -731,9 +456,6 @@ def test_two_devices_revoke_independently(
     finally:
         db.close()
     assert _armed_count() == armed_before
-    assert _device(right["id"])["revoked_at"] is None
-
-    assert _stop_live(session_id)
     assert _device(right["id"])["revoked_at"] is None
     assert isinstance(recognize_package(right["token"]), PackageProof)
 
@@ -785,36 +507,6 @@ def test_two_devices_revoke_independently(
     assert isinstance(recognize_package(right["token"]), PackageProof)
 
 
-def test_a_shell_string_is_not_an_argument_list() -> None:
-    with pytest.raises(ValueError):
-        write_parts(
-            "desktop.run",
-            {"device_id": 1, "local_target": "/bin/true", "local_args": "echo hi"},
-        )
-
-
-def test_desktop_parts_bind_the_device_path_and_args() -> None:
-    from app.services.schedule_confirm import write_fingerprint
-
-    base = {"device_id": 7, "local_target": "/tmp/fixture.txt", "local_args": []}
-    parts = write_parts("desktop.run", base)
-    assert parts == {"device_id": 7, "local_target": "/tmp/fixture.txt", "local_args": []}
-    fingerprint = write_fingerprint(parts)
-    assert fingerprint != write_fingerprint(write_parts("desktop.run", {**base, "device_id": 8}))
-    assert fingerprint != write_fingerprint(
-        write_parts("desktop.run", {**base, "local_target": "/tmp/other.txt"})
-    )
-    first = write_fingerprint(
-        write_parts("desktop.run", {"device_id": 7, "local_target": "/bin/true", "local_args": ["a"]})
-    )
-    second = write_fingerprint(
-        write_parts("desktop.run", {"device_id": 7, "local_target": "/bin/true", "local_args": ["b"]})
-    )
-    assert first != second
-    with pytest.raises(ValueError):
-        write_parts("desktop.run", {"local_target": "/tmp/fixture.txt", "local_args": []})
-    with pytest.raises(ValueError):
-        write_parts("desktop.run", {"device_id": True, "local_target": "/tmp/fixture.txt"})
 
 
 def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
@@ -828,13 +520,16 @@ def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
         "request_id": "req",
     }
     opened: list[str] = []
-    assert perform(
-        license_row,
-        open_file=opened.append,
-        run_program=lambda *_args: opened.append("run"),
-        enrolled_device_id=7,
+    assert (
+        perform(
+            license_row,
+            open_file=opened.append,
+            run_program=lambda *_args: opened.append("run"),
+            enrolled_device_id=7,
+        )
+        is False
     )
-    assert opened == ["run"]
+    assert opened == []
     assert (
         perform(
             {**license_row, "kind": "unknown"},
@@ -853,61 +548,9 @@ def test_perform_runs_only_an_armed_license_for_the_enrolled_device() -> None:
         )
         is False
     )
-    assert opened == ["run"]
-
-
-def test_a_different_device_does_not_arm(plain_client: TestClient) -> None:
-    owner = _enroll(plain_client, label="owner")
-    other = _enroll(plain_client, label="other")
-    session_id = _session()
-    offered = _propose(plain_client, session_id, token=owner)
-    saved = plain_client.post(
-        "/api/desktop/commit",
-        json={
-            "confirm_token": offered["confirm_token"],
-            "action": "desktop.run",
-            "device_id": offered["device_id"],
-            "local_target": PROBE,
-            "local_args": [],
-        },
-        headers=_headers(other),
-    )
-    assert saved.status_code == 409
-    assert saved.json()["detail"] == "这张确认已经失效，未写入。"
-    status, remote, _scope = _claim(offered["confirm_token"])
-    assert status == "open"
-    assert remote == ""
-
-
-def test_a_changed_path_does_not_arm(plain_client: TestClient) -> None:
-    token = _enroll(plain_client)
-    session_id = _session()
-    offered = _propose(plain_client, session_id, token=token)
-    saved = plain_client.post(
-        "/api/desktop/commit",
-        json={
-            "confirm_token": offered["confirm_token"],
-            "action": offered["action"],
-            "device_id": offered["device_id"],
-            "local_target": offered["local_target"] + ".edited",
-            "local_args": [],
-        },
-        headers=_headers(token),
-    )
-    assert saved.status_code == 409
-    assert saved.json()["detail"] == "参数已变，旧确认不能写入。"
-    opened: list[str] = []
-    if saved.status_code == 200:
-        perform(
-            saved.json(),
-            open_file=opened.append,
-            run_program=lambda *_args: opened.append("run"),
-            enrolled_device_id=offered["device_id"],
-        )
     assert opened == []
-    status, remote, _scope = _claim(offered["confirm_token"])
-    assert status == "open"
-    assert remote == ""
+
+
 
 
 def test_desktop_scope_wins_over_merchant() -> None:
@@ -971,11 +614,13 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "shell: false" in main
     assert "desktop-propose" in main
     assert "desktop-confirm" in main
-    assert '"propose"' in main
+    assert "confirm_local" not in main
     assert "打开测试文件" not in preload
-    assert "运行测试程序" in preload
+    assert "运行测试程序" not in preload
     assert "write_file" in preload
-    assert "desktop-propose" in preload
+    assert "terminal" in preload
+    assert "process_manage" in preload
+    assert "desktop-propose" not in preload
     assert "desktop-confirm" in preload
     assert "data-mode" in preload
     assert "data-desktop-confirm" in preload

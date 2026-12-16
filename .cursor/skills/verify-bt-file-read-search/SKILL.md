@@ -19,7 +19,7 @@ Run it when a change touches any of these:
 - `desktop/tool_worker.py` (`execute_claimed`, `_READONLY`)
 - `desktop/result_outbox.py` (`recover`)
 - `backend/app/services/local_action.py` (`bound_tool_result`)
-- `desktop/main.js` (`pythonExecutable`, the `desktop.tool_worker` spawn)
+- `desktop/main.js` (`pythonExecutable`, the `desktop.tool_worker` spawn, no `desktop.confirm_local`)
 
 ## Run
 

@@ -45,7 +45,7 @@ The check fails closed when these anchors move:
 - The in-flight confirm record sets `channel` to `confirm` and `mutating` to true before `path_guard.refusal`, and `_run_write` comes after that refusal.
 - `parse_confirm` returns only `confirm_token`, `action`, and `fingerprint`.
 - `path_guard.refusal` returns `None` for an empty root list before it checks a path, and patch headers go through `_collect_v4a_header_paths`.
-- The preload worker click sends no `device_id`. `desktop-confirm` reaches `confirmViaWorker` before `runPackage(["confirm"])`. `desktop.run` still uses `desktop.confirm_local`.
+- The preload worker click sends no `device_id`. `desktop-confirm` calls `confirmViaWorker`. `desktop.confirm_local` and `runPackage` are gone.
 - `write_file` is not installed in the read-tool span, and `terminal` is not installed with the writes.
 
 Update `FileWritePatch.tla` only after the behavior those anchors name has actually changed. Then move the line below.
