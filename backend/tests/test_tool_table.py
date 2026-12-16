@@ -45,11 +45,12 @@ _ALLOW = (
     "sandbox",
     "mail_send",
     "errand_place",
-    "desktop_run",
     "read_file",
     "search_files",
     "write_file",
     "patch",
+    "terminal",
+    "process_manage",
 )
 _HANDOFF = '{"error": "handoff is only available to a running subagent with a live parent; you are not one."}'
 
@@ -76,12 +77,17 @@ def test_one_table_lists_the_same_tools():
     assert "tool_describe" not in _names("allow")
     assert "tool_call" not in _names("allow")
     assert deferred_count() == 0
-    assert always_confirm_names() == ("mail.send", "errand.place", "desktop.run", "write_file", "patch")
-    assert package_action_names() == ("desktop.run", "write_file", "patch")
-    assert LOCAL_ACTIONS == ("desktop.run",)
+    assert always_confirm_names() == ("mail.send", "errand.place", "write_file", "patch", "terminal")
+    assert package_action_names() == ("write_file", "patch", "terminal")
+    assert LOCAL_ACTIONS == ()
+    assert get_row("desktop.run") is None
     assert get_tool("desktop.run") is None
-    assert get_row("desktop.run").runner == "package"
-    assert get_row("desktop.run").confirm == "always"
+    assert get_row("terminal").confirm == "always"
+    assert needs_confirm("terminal", {"command": "true"}) is True
+    assert needs_confirm("terminal", {"command": "true", "background": True}) is True
+    assert needs_confirm("process_manage", {"action": "list"}) is False
+    assert needs_confirm("process_manage", {"action": "kill"}) is True
+    assert dispatch_refusal("process_manage", {"action": "handoff"}) == _HANDOFF
     assert get_row("write_file").confirm == "always"
     assert get_row("patch").confirm == "always"
     assert get_row("write_file").effect == "write"
@@ -102,11 +108,12 @@ def test_one_table_lists_the_same_tools():
         "sandbox",
         "mail.send",
         "errand.place",
-        "desktop.run",
         "read_file",
         "search_files",
         "write_file",
         "patch",
+        "terminal",
+        "process_manage",
     ]
     for name in BASIC_TOOLS:
         if name in {"read_file", "search_files"}:
@@ -118,11 +125,18 @@ def test_one_table_lists_the_same_tools():
             assert row.device_bound is True
             assert row.visibility == "always"
             continue
-        if name in {"write_file", "patch"}:
+        if name in {"write_file", "patch", "terminal"}:
             row = get_row(name)
             assert row is not None
             assert row.confirm == "always"
             assert row.effect == "write"
+            assert row.runner == "package"
+            assert row.visibility == "always"
+            continue
+        if name == "process_manage":
+            row = get_row(name)
+            assert row is not None
+            assert row.confirm == "conditional"
             assert row.runner == "package"
             assert row.visibility == "always"
             continue
@@ -289,31 +303,7 @@ def test_missing_required_arguments_return_before_a_claim():
 
 
 def test_handoff_refusal_returns_before_a_claim():
-    def refuse(arguments: dict) -> str | None:
-        if str(arguments.get("action") or "") == "handoff":
-            return _HANDOFF
-        return None
-
-    register(
-        ToolRow(
-            name="process_manage",
-            model_name="process_manage",
-            description="process",
-            parameters={
-                "type": "object",
-                "properties": {"action": {"type": "string"}},
-                "required": ["action"],
-            },
-            runner="package",
-            effect="write",
-            confirm="conditional",
-            visibility="always",
-            device_bound=True,
-            execute=None,
-            confirm_predicate=lambda arguments: str(arguments.get("action") or "") in {"write", "submit", "close", "kill"},
-            pre_dispatch_refusal=refuse,
-        )
-    )
+    ensure_builtin_tools()
     user_id = _user()
     db = SessionLocal()
     try:
@@ -345,9 +335,9 @@ def test_handoff_refusal_returns_before_a_claim():
         assert saved.state == "result"
         assert json.loads(saved.result) == json.loads(_HANDOFF)
         assert _claim_count(session_id) == 0
-        assert "process_manage" not in _names("allow")
+        assert "process_manage" in _names("allow")
     finally:
-        _REGISTRY.pop("process_manage", None)
+        set_executor(None)
 
 
 def test_slice1_modules_import_in_a_clean_process():

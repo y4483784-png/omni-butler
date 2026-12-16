@@ -15,6 +15,7 @@ from desktop.file_state_disk import save as save_file_state
 from desktop.result_outbox import ack, begin_inflight, recover, store_pending
 
 _READONLY = frozenset({"read_file", "search_files"})
+_PROCESS_READ = frozenset({"list", "poll", "log", "wait"})
 
 
 def configure_stdio() -> None:
@@ -28,7 +29,7 @@ def configure_stdio() -> None:
             continue
 
 
-_CONFIRM = frozenset({"write_file", "patch"})
+_CONFIRM = frozenset({"write_file", "patch", "terminal", "process_manage"})
 _POLL_SECONDS = 2.0
 _FILE_STATE_LOCK = threading.Lock()
 
@@ -110,9 +111,52 @@ def parse_confirm(line: str) -> dict | None:
     }
 
 
+def _quiet(action: str, arguments: dict) -> bool:
+    if action in _READONLY:
+        return True
+    if action != "process_manage":
+        return False
+    return str(arguments.get("action") or "") in _PROCESS_READ
+
+
+def _run_process(arguments: dict, task_id: str) -> str:
+    if str(arguments.get("action") or "") == "handoff":
+        return (
+            '{"error": "handoff is only available to a running subagent with a live parent; you are not one."}'
+        )
+    from tools.process_manage_tool import _handle_process
+
+    return _handle_process(arguments, task_id=task_id)
+
+
+def _run_terminal(arguments: dict, task_id: str) -> str:
+    from tools.terminal_tool import terminal_tool
+
+    kwargs: dict = {
+        "command": str(arguments.get("command") or ""),
+        "force": True,
+        "task_id": task_id,
+    }
+    for name in (
+        "background",
+        "timeout",
+        "workdir",
+        "pty",
+        "notify_on_complete",
+        "watch_patterns",
+        "heartbeat",
+        "persist_on_release",
+    ):
+        if name in arguments:
+            kwargs[name] = arguments[name]
+    return terminal_tool(**kwargs)
+
+
 def _run(action: str, arguments: dict, task_id: str) -> str:
     from tools.file_tools import read_file_tool, search_tool
 
+    if action == "process_manage":
+        return _run_process(arguments, task_id)
     if action == "read_file":
         kwargs: dict = {"path": str(arguments.get("path") or ""), "task_id": task_id}
         if "offset" in arguments:
@@ -134,6 +178,10 @@ def _run(action: str, arguments: dict, task_id: str) -> str:
 def _run_write(action: str, arguments: dict, task_id: str) -> str:
     from tools.file_tools import patch_tool, write_file_tool
 
+    if action == "terminal":
+        return _run_terminal(arguments, task_id)
+    if action == "process_manage":
+        return _run_process(arguments, task_id)
     if action == "write_file":
         content = arguments.get("content")
         if not isinstance(content, str):
@@ -208,10 +256,10 @@ def execute_claimed(claim: dict, *, directory: Path, transport, retried: bool = 
     if retried:
         record["retried"] = True
     begin_inflight(directory, record)
-    denial = path_guard.refusal(action, arguments, allow_roots(), workdir())
+    denial = path_guard.refusal(action, arguments, allow_roots(), workdir(), task_id=task_id)
     if denial is not None:
         result = json.dumps({"error": denial}, ensure_ascii=False)
-    elif action not in _READONLY:
+    elif not _quiet(action, arguments):
         result = json.dumps({"error": "当前无法执行。"}, ensure_ascii=False)
     else:
         result = _with_file_state(directory, task_id, lambda: _run(action, arguments, task_id))
@@ -295,7 +343,7 @@ def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
         "started_at": time.time(),
     }
     begin_inflight(directory, record)
-    denial = path_guard.refusal(action, arguments, allow_roots(), workdir())
+    denial = path_guard.refusal(action, arguments, allow_roots(), workdir(), task_id=task_id)
     if denial is not None:
         result = json.dumps({"error": denial}, ensure_ascii=False)
     elif action not in _CONFIRM:
@@ -347,8 +395,16 @@ def pickup_loop(transport, directory: Path, stop: threading.Event, *, recover_fi
             stop.wait(_POLL_SECONDS)
 
 
+def adopt_processes() -> None:
+    """Adopt background processes left by a crashed worker, including the first start."""
+    from terminal_backends.process_registry import process_registry
+
+    process_registry.recover_from_checkpoint()
+
+
 def main() -> None:
     configure_stdio()
+    adopt_processes()
     reply = sys.stdout
     sys.stdout = sys.stderr
     base = os.environ.get("DESKTOP_API_URL", "").strip()

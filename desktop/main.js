@@ -3,7 +3,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { LOCAL_ACTIONS, WORKER_CONFIRM_ACTIONS } = require("./actions");
+const { WORKER_CONFIRM_ACTIONS } = require("./actions");
 
 const API = process.env.DESKTOP_API_URL || "http://127.0.0.1:8001";
 const SESSION_COOKIE = "omni_session";
@@ -132,47 +132,7 @@ function pythonExecutable() {
   return process.platform === "win32" ? "python" : "python3";
 }
 
-function runPackage(args, cookie, stdin) {
-  const python = pythonExecutable();
-  const repo = path.join(__dirname, "..");
-  const token = loadToken();
-  return new Promise((resolve) => {
-    const child = spawn(python, ["-m", "desktop.confirm_local", ...args], {
-      cwd: repo,
-      env: {
-        ...process.env,
-        PYTHONPATH: repo,
-        DESKTOP_PACKAGE_TOKEN: token,
-        DESKTOP_DEVICE_ID: loadDeviceId(),
-        DESKTOP_API_URL: API,
-        DESKTOP_COOKIE: cookie,
-      },
-      shell: false,
-    });
-    let out = "";
-    child.stdout.on("data", (buf) => {
-      out += buf.toString("utf8");
-    });
-    if (stdin) {
-      child.stdin.write(stdin);
-      child.stdin.end();
-    }
-    child.on("exit", (code) => resolve({ code: code ?? 1, out }));
-    child.on("error", () => resolve({ code: 1, out: "" }));
-  });
-}
-
-ipcMain.handle("desktop-propose", async (_event, action) => {
-  if (!LOCAL_ACTIONS.includes(action)) return null;
-  await enrollIfNeeded();
-  const result = await runPackage(["propose", action], await cookieHeader());
-  if (result.code !== 0) return null;
-  try {
-    return JSON.parse(result.out);
-  } catch {
-    return null;
-  }
-});
+ipcMain.handle("desktop-propose", async () => null);
 
 function parseConfirm(offer) {
   if (!offer || typeof offer !== "object") return null;
@@ -234,16 +194,12 @@ function confirmViaWorker(offer) {
 
 ipcMain.handle("desktop-confirm", async (_event, offer) => {
   const parsed = parseConfirm(offer);
-  if (parsed) {
-    if (!toolWorker) {
-      await enrollIfNeeded();
-      startToolWorker(await cookieHeader());
-    }
-    return confirmViaWorker(parsed);
+  if (!parsed) return { ok: false };
+  if (!toolWorker) {
+    await enrollIfNeeded();
+    startToolWorker(await cookieHeader());
   }
-  if (!offer || !LOCAL_ACTIONS.includes(offer.action)) return { ok: false };
-  const result = await runPackage(["confirm"], await cookieHeader(), JSON.stringify(offer));
-  return { ok: result.code === 0 };
+  return confirmViaWorker(parsed);
 });
 
 let toolWorker = null;

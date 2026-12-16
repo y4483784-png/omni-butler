@@ -1,30 +1,9 @@
 const { ipcRenderer } = require("electron");
 
-const LEGACY = [["desktop.run", "运行测试程序"]];
-const WORKER_ACTIONS = ["write_file", "patch"];
+const LEGACY = [];
+const WORKER_ACTIONS = ["write_file", "patch", "terminal", "process_manage"];
 
 window.addEventListener("DOMContentLoaded", () => {
-  const bar = document.createElement("div");
-  for (const [action, label] of LEGACY) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.addEventListener("click", async () => {
-      const offer = await ipcRenderer.invoke("desktop-propose", action);
-      if (!offer || !offer.confirm_token) return;
-      const confirm = document.createElement("button");
-      confirm.type = "button";
-      confirm.textContent = "确认";
-      confirm.addEventListener("click", async () => {
-        confirm.disabled = true;
-        await ipcRenderer.invoke("desktop-confirm", offer);
-      });
-      bar.appendChild(confirm);
-    });
-    bar.appendChild(button);
-  }
-  document.body.prepend(bar);
-
   const armDesktopCards = () => {
     for (const block of document.querySelectorAll("[data-mode='desktop']")) {
       if (block.querySelector("button[data-desktop-confirm]")) continue;

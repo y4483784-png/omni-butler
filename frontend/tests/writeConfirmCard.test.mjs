@@ -50,10 +50,10 @@ test("a write card with no device id clicks through to the resident worker", asy
   const main = readFileSync(new URL("desktop/main.js", repo), "utf8");
   const handler = main.indexOf('ipcMain.handle("desktop-confirm"');
   const worker = main.indexOf("confirmViaWorker(parsed)", handler);
-  const legacy = main.indexOf('runPackage(["confirm"]', handler);
-  assert.ok(handler >= 0 && worker > handler && legacy > worker);
+  assert.ok(handler >= 0 && worker > handler);
+  assert.equal(main.includes('runPackage(["confirm"]'), false);
+  assert.equal(main.includes("desktop.confirm_local"), false);
   assert.match(main, /desktop\.tool_worker/);
   assert.match(main, /stdin\.write/);
-  assert.match(main, /desktop\.confirm_local/);
   assert.equal(main.includes("os.kill"), false);
 });

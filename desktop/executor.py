@@ -8,16 +8,7 @@ def perform(license: object, *, open_file, run_program, enrolled_device_id: int)
         return False
     if license.get("device_id") != enrolled_device_id:
         return False
-    action = license.get("action")
-    target = license.get("local_target")
-    if not isinstance(target, str) or not target:
-        return False
-    if action == "desktop.run":
-        args = license.get("local_args")
-        if isinstance(args, str) or not isinstance(args, (list, tuple)):
-            return False
-        run_program(target, tuple(str(item) for item in args))
-        return True
+    del open_file, run_program
     return False
 
 

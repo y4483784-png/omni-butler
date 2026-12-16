@@ -34,6 +34,15 @@ def get_process_hermes_home() -> Path:
     return get_hermes_home()
 
 
+def apply_subprocess_home_env(env: dict) -> None:
+    real_home = get_real_home(env)
+    if real_home:
+        env["HERMES_REAL_HOME"] = real_home
+    home = get_subprocess_home(env)
+    if home:
+        env["HOME"] = home
+
+
 def get_subprocess_home(env: dict[str, str] | None = None) -> str | None:
     del env
     return str(Path.home())
@@ -50,6 +59,13 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     return get_hermes_home()
 
 
+def assert_named_profile_home_live(path: str | Path) -> Path | None:
+    home = named_profile_home(path)
+    if home is not None and not home.exists():
+        raise FileNotFoundError(f"Named profile home does not exist: {home}")
+    return home
+
+
 def named_profile_home(path: str | Path) -> Path | None:
     del path
     return None
@@ -61,6 +77,20 @@ def project_venv_dir(project_root) -> Path | None:
 
 
 def get_hermes_home_override() -> str | None:
+    return None
+
+
+def profile_name_for_home(path: str | Path | None) -> str | None:
+    """The desktop worker has one home. A path that is that home is the default profile."""
+    if path is None or not str(path).strip():
+        return None
+    try:
+        current = Path(path).expanduser()
+        home = get_hermes_home()
+        if current == home or current.resolve() == home.resolve():
+            return "default"
+    except (OSError, RuntimeError, ValueError):
+        return None
     return None
 
 

@@ -19,7 +19,7 @@ Run it when a change touches any of these:
 - `desktop/tool_worker.py` (`execute_claimed`, `_READONLY`)
 - `desktop/result_outbox.py` (`recover`)
 - `backend/app/services/local_action.py` (`bound_tool_result`)
-- `desktop/main.js` (`pythonExecutable`, the `desktop.tool_worker` spawn)
+- `desktop/main.js` (`pythonExecutable`, the `desktop.tool_worker` spawn, no `desktop.confirm_local`)
 
 ## Run
 
@@ -63,6 +63,6 @@ The model is one read, an allowlist that is empty or set, a path that is inside 
 
 The anchors were confirmed at the commit recorded below. Move the confirmation forward only after reading the functions named above and seeing that the model still describes them. If the read tools start confirming, if an empty allowlist refuses a path, if the tool runs before the refusal, or if a readonly crash is redone without a bound, the checker exits 2. That is drift, not a passing run.
 
-Confirmed at `225704bb98e2aa3789e66a3047e01b510eac3ca3`. The commit that records this line does not change the checked code.
+Confirmed at `b3eb4f6db04225495629d34aa451535d852d87cb`. The commit that records this line does not change the checked code.
 
 For a later edit that did not recheck the model, read `/maintain-formal-verification-skill`.

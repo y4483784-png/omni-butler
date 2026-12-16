@@ -118,6 +118,12 @@ def package_summary(arguments: dict) -> str:
     command = arguments.get("command")
     if isinstance(command, str) and command.strip():
         bits.append(command.strip()[:200])
+    action = arguments.get("action")
+    if isinstance(action, str) and action.strip():
+        bits.append(action.strip())
+    session_id = arguments.get("session_id")
+    if isinstance(session_id, str) and session_id.strip():
+        bits.append(session_id.strip())
     content = arguments.get("content")
     if isinstance(content, str):
         bits.append(f"{len(content.encode('utf-8'))} bytes")

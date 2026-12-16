@@ -67,11 +67,10 @@ def anchors() -> None:
     main = read("desktop/main.js")
     handler = main.find('ipcMain.handle("desktop-confirm"')
     require(
-        handler >= 0
-        and main.find("confirmViaWorker(parsed)", handler) < main.find('runPackage(["confirm"]', handler),
-        "a write click still spawns confirm_local",
+        handler >= 0 and main.find("confirmViaWorker(parsed)", handler) > handler,
+        "a write click does not use the resident worker",
     )
-    require("desktop.confirm_local" in main, "desktop.run no longer confirms through confirm_local")
+    require("desktop.confirm_local" not in main and "runPackage" not in main, "a click still starts a short-lived process")
 
     registry = read("backend/app/agents/tools/registry.py")
     require(
