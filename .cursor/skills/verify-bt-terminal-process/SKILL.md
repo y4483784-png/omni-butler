@@ -49,7 +49,7 @@ Update `ProcessLifecycle.tla` only after the behavior those anchors name has act
 
 Coverage: `desktop/tool_worker.py` startup; `packages/hermes_basic_tools/vendor/terminal_backends/process_registry.py` pipe log; `packages/hermes_basic_tools/vendor/tools/process_registry_stdin.py`; `packages/hermes_basic_tools/vendor/hermes_cli/_subprocess_compat.py` `pid_exists_stdlib`; `desktop/actions.js`.
 
-Confirmed at `PENDING`. The commit that records this line does not change the checked code.
+Confirmed at `b3eb4f6db04225495629d34aa451535d852d87cb`. The commit that records this line does not change the checked code.
 
 ## Keep it current
 
