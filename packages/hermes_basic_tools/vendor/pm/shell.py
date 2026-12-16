@@ -38,6 +38,9 @@ def _staged_bash() -> str | None:
     return None
 
 
+_WINDOWS_BASH_STUB_DIRS = ("system32", "windowsapps")
+
+
 def windows_bash_candidates(on_path: str | None, env: Mapping[str, str]) -> list[str]:
     """Ordered bash.exe candidates for a Windows host, as pure data: the
     explicit override and Git for Windows roots first, then ``on_path``

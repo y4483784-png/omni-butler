@@ -35,6 +35,20 @@ def _python(code: str) -> str:
     return f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
 
 
+def test_windows_bash_candidates_drops_stubs_and_keeps_git_bash() -> None:
+    sys.path.insert(0, str(VENDOR))
+    from pm.shell import _staged_bash, windows_bash_candidates
+
+    assert _staged_bash() is None
+    env = {"ProgramFiles": r"C:\Program Files"}
+    system32 = r"C:\Windows\System32\bash.exe"
+    windowsapps = r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe"
+    git_bash = r"C:\Users\me\AppData\Local\Programs\Git\bin\bash.exe"
+    assert system32 not in windows_bash_candidates(system32, env)
+    assert windowsapps not in windows_bash_candidates(windowsapps, env)
+    assert git_bash in windows_bash_candidates(git_bash, env)
+
+
 def test_copied_modules_import_and_the_six_tools_smoke(tmp_path: Path) -> None:
     home = tmp_path / "home"
     notes = tmp_path / "notes"
