@@ -262,6 +262,7 @@ def test_a_revoked_device_is_not_opened(plain_client: TestClient) -> None:
     import hashlib
     import secrets
 
+    from app.core.db import begin_immediate
     from app.models.models import DesktopDevice, ToolCall
     from app.services.resume import dispatch_task
 
@@ -271,6 +272,7 @@ def test_a_revoked_device_is_not_opened(plain_client: TestClient) -> None:
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
+        begin_immediate(db)
         device = DesktopDevice(
             user_id=user_id,
             token_hash=hashlib.sha256(secrets.token_urlsafe(16).encode()).hexdigest(),

@@ -29,6 +29,8 @@ def test_health_ready_sqlite_without_redis():
         body = r.json()
         assert body["status"] == "ok"
         assert body["checks"]["postgres"] == "ok"
+        assert body["checks"]["db"] == "ok"
+        assert body["checks"]["db_dialect"] == "sqlite"
         assert body["checks"]["redis"] == "disabled"
 
 
@@ -45,4 +47,6 @@ def test_health_ready_ok_when_redis_disabled(monkeypatch):
     checks, ok = health_mod.readiness_checks()
     assert ok
     assert checks["postgres"] == "ok"
+    assert checks["db"] == "ok"
+    assert checks["db_dialect"] == "sqlite"
     assert checks["redis"] == "disabled"
