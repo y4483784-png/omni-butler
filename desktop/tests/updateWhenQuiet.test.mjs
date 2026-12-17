@@ -224,13 +224,28 @@ test("hold contention rolls back without installing", async () => {
 });
 
 test("three failed quiet tries stop automatic installs of that version", async () => {
-  const run = harness();
-  run.record.write({ v: 1, from: "0.1.0", to: "0.1.1", tries: QUIET_TRIES });
+  const run = harness({
+    deps: {
+      updater: {
+        ready: () => ({ version: "0.1.1", sha512ok: true }),
+        quitAndInstall() {
+          throw new Error("nsis blocked");
+        },
+        markSilentBlocked() {},
+      },
+    },
+  });
+  for (let i = 0; i < QUIET_TRIES; i += 1) {
+    const attempt = await run.installer.look();
+    assert.equal(attempt.started, false);
+  }
+  assert.equal(run.record.read().tries, QUIET_TRIES);
   const blocked = await run.installer.look();
   assert.equal(blocked.started, false);
   assert.equal(blocked.reason, "tried-enough");
-  assert.equal(run.calls.some((item) => item[0] === "install"), false);
-  const manual = await run.installer.restartAndUpdate({ interrupt: true });
+  const ready = harness();
+  ready.record.write({ v: 1, from: "0.1.0", to: "0.1.1", tries: QUIET_TRIES });
+  const manual = await ready.installer.restartAndUpdate({ interrupt: true });
   assert.equal(manual.started, true);
 });
 
@@ -279,6 +294,45 @@ test("unpackaged and ZIP builds without .installer-channel do not download or in
   zip.start();
   await zip.check({ manual: true });
   assert.equal(checks.includes("zip"), false);
+});
+
+test("SHA512 readiness is required before a download counts as ready", async () => {
+  const root = tempDir();
+  const exe = path.join(root, "Omni-Butler.exe");
+  fs.writeFileSync(exe, "");
+  fs.writeFileSync(path.join(root, ".installer-channel"), "nsis");
+  const listeners = {};
+  const fake = {
+    autoDownload: false,
+    autoInstallOnAppQuit: true,
+    setFeedURL() {},
+    on(event, handler) {
+      listeners[event] = handler;
+    },
+    async checkForUpdates() {
+      listeners["update-available"]?.({ version: "0.1.1" });
+    },
+    quitAndInstall() {},
+  };
+  const updater = createDesktopUpdater({
+    packaged: true,
+    execPath: exe,
+    skipElectron: true,
+    autoUpdater: fake,
+    now: () => Date.parse("2026-12-17T00:00:00.000Z"),
+    schedule: () => () => {},
+  });
+  updater.start();
+  await updater.check();
+  assert.equal(updater.status().updateState, "available");
+  assert.equal(updater.ready(), null);
+  listeners["update-downloaded"]({ version: "0.1.1" });
+  assert.equal(updater.status().updateState, "ready");
+  assert.deepEqual(updater.ready(), { version: "0.1.1", sha512ok: true });
+  listeners["update-available"]({ version: "0.1.1" });
+  assert.equal(updater.status().updateState, "ready");
+  assert.equal(fake.autoDownload, true);
+  assert.equal(fake.autoInstallOnAppQuit, false);
 });
 
 test("the default feed is GitHub Releases and OMNI_UPDATE_FEED_URL switches to generic HTTP", () => {
@@ -340,6 +394,7 @@ test("the tray can offer restart and update without changing the default menu", 
       hits.push("restart");
     },
     onExit() {},
+    updateReady: true,
   });
   assert.equal(menu.some((item) => item.label === "立即重启并更新"), true);
   menu.find((item) => item.label === "立即重启并更新").click();

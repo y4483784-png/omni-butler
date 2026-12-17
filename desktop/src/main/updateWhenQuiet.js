@@ -118,7 +118,7 @@ function workerIdle(stateDir, io = fs) {
 
 function hardBlocked(busy) {
   const hard = busy && typeof busy === "object" && busy.hard && typeof busy.hard === "object" ? busy.hard : null;
-  if (!hard) return busy && busy.busy === true;
+  if (!hard) return true;
   return (
     Number(hard.chat_streams) > 0 ||
     Number(hard.running_tasks) > 0 ||
@@ -132,8 +132,14 @@ function hardBlocked(busy) {
 function waitingBlocks(busy) {
   if (!busy || typeof busy !== "object") return true;
   if (hardBlocked(busy)) return true;
-  if (Array.isArray(busy.waiting)) return busy.waiting.some((item) => item && item.blocks === true);
-  return busy.busy === true;
+  if (!Array.isArray(busy.waiting)) return busy.busy === true;
+  const ceiling = Number(busy.wait_ceiling_ms) > 0 ? Number(busy.wait_ceiling_ms) : WAIT_CEILING_MS;
+  return busy.waiting.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    if (item.blocks === true) return true;
+    if (item.blocks === false) return false;
+    return Number(item.age_ms) < ceiling;
+  });
 }
 
 function userAway({ hiddenForMs, locked, idleMs, hasDraft }) {
@@ -146,11 +152,17 @@ function userAway({ hiddenForMs, locked, idleMs, hasDraft }) {
 
 function createQuietInstaller(deps) {
   const now = deps.now || Date.now;
+  const schedule = deps.schedule || ((fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  });
   const log = deps.log || (() => {});
   const record = deps.record;
   let looking = null;
   let holdToken = null;
   let holdAt = 0;
+  let holdTimer = null;
   let phase = "idle";
 
   function target() {
@@ -160,16 +172,32 @@ function createQuietInstaller(deps) {
     return ready;
   }
 
+  function clearHoldTimer() {
+    if (holdTimer) holdTimer();
+    holdTimer = null;
+  }
+
   async function releaseHold() {
     const token = holdToken;
     holdToken = null;
     holdAt = 0;
+    clearHoldTimer();
     if (!token || typeof deps.releaseHold !== "function") return;
     try {
       await deps.releaseHold(token);
     } catch {
       // The backend expires the hold after 60 seconds.
     }
+  }
+
+  function armHoldTtl(token) {
+    clearHoldTimer();
+    holdTimer = schedule(() => {
+      holdTimer = null;
+      if (holdToken !== token) return;
+      log("update hold expired after 60s");
+      void releaseHold();
+    }, HOLD_TTL_MS);
   }
 
   async function takeHold() {
@@ -179,6 +207,7 @@ function createQuietInstaller(deps) {
       if (!granted || typeof granted.hold_token !== "string" || !granted.hold_token) return null;
       holdToken = granted.hold_token;
       holdAt = now();
+      armHoldTtl(holdToken);
       return granted;
     } catch {
       return null;
@@ -262,16 +291,17 @@ function createQuietInstaller(deps) {
         return { started: false, reason: "hold-contention" };
       }
       try {
-        if (now() - holdAt >= HOLD_TTL_MS) {
+        if (!holdToken || now() - holdAt >= HOLD_TTL_MS) {
           await releaseHold();
           phase = "waiting";
           return { started: false, reason: "hold-ttl" };
         }
         const recheck = typeof deps.fetchBusy === "function" ? await deps.fetchBusy() : { busy: true };
-        if (hardBlocked(recheck) || now() - holdAt >= HOLD_TTL_MS) {
+        const expired = !holdToken || now() - holdAt >= HOLD_TTL_MS;
+        if (expired || hardBlocked(recheck)) {
           await releaseHold();
           phase = "waiting";
-          return { started: false, reason: hardBlocked(recheck) ? "busy" : "hold-ttl" };
+          return { started: false, reason: expired ? "hold-ttl" : "busy" };
         }
         const windowVisible = typeof deps.windowVisible === "function" ? deps.windowVisible() === true : false;
         const result = await installNow({ silent: true, windowVisible });
@@ -310,7 +340,7 @@ function createQuietInstaller(deps) {
       }
     }
     const windowVisible = typeof deps.windowVisible === "function" ? deps.windowVisible() === true : true;
-    const result = await installNow({ silent: interrupt === true, windowVisible });
+    const result = await installNow({ silent: true, windowVisible });
     if (!result.started) await releaseHold();
     return result;
   }

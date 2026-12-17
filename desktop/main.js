@@ -489,6 +489,9 @@ function ensureTray() {
       onRestartAndUpdate() {
         restartAndUpdateFromUi().catch(() => {});
       },
+      updateReady() {
+        return Boolean(desktopUpdater && desktopUpdater.ready());
+      },
       onResetPassword() {
         if (!identity) return;
         confirmPasswordReset({

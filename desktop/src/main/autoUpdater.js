@@ -171,9 +171,13 @@ function createDesktopUpdater(deps = {}) {
       setState({ updateMessage: "正在检查更新" });
     });
     autoUpdater.on("update-available", (info) => {
+      const nextVersion = info && typeof info.version === "string" ? info.version : "";
+      if (state.updateState === "ready" && sha512ok === true && nextVersion && nextVersion === readyVersion) {
+        return;
+      }
       downloading = true;
       sha512ok = false;
-      readyVersion = info && typeof info.version === "string" ? info.version : "";
+      readyVersion = nextVersion;
       holdDownloadSuspension(true);
       setState({
         updateState: "available",
