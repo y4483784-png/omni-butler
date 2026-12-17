@@ -12,7 +12,7 @@ import time
 from sqlalchemy.orm import Session
 
 from app.core.chat_activity import active_chat_streams
-from app.models.models import DesktopWorkItem, ScheduleConfirmClaim, TaskRun
+from app.models.models import DesktopWorkItem, ScheduleConfirmClaim, TaskDelivery, TaskRun
 from app.tasks.inproc_runner import active_job_count, maintenance_locked
 
 WAIT_CEILING_MS = 30 * 60 * 1000
@@ -73,10 +73,37 @@ def _waiting_rows(db: Session, now: float) -> list[dict]:
     return rows
 
 
+def _live_running_tasks(db: Session) -> int:
+    """Count running tasks that still have a live delivery.
+
+    A crash can leave ``status='running'`` after every delivery has
+    ``exited_at`` set. Those rows are not live work and must not keep the
+    updater blocked. A running task with no delivery yet is still live.
+    """
+    running = db.query(TaskRun.id).filter(TaskRun.status == "running").all()
+    ids = [int(row[0]) for row in running]
+    if not ids:
+        return 0
+    deliveries = (
+        db.query(TaskDelivery.task_run_id, TaskDelivery.exited_at)
+        .filter(TaskDelivery.task_run_id.in_(ids))
+        .all()
+    )
+    live_delivery: set[int] = set()
+    exited: set[int] = set()
+    for task_id, exited_at in deliveries:
+        ident = int(task_id)
+        if exited_at is None:
+            live_delivery.add(ident)
+        else:
+            exited.add(ident)
+    return sum(1 for ident in ids if ident in live_delivery or ident not in exited)
+
+
 def hard_snapshot(db: Session) -> dict:
     return {
         "chat_streams": active_chat_streams(),
-        "running_tasks": int(db.query(TaskRun).filter(TaskRun.status == "running").count()),
+        "running_tasks": _live_running_tasks(db),
         "active_jobs": active_job_count(),
         "maintenance_locked": bool(maintenance_locked()),
         "desktop_work": int(

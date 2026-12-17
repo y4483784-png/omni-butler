@@ -2,13 +2,16 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from itsdangerous import BadSignature, SignatureExpired
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.agents.harness.desktop_channel import PackageProof, recognize_package
 from app.agents.harness.surface import ServerSurface, local_tool_denial
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, load_session_token
+from app.core.config import settings
+from app.core.db import SessionLocal, set_rls_context
 from app.core.deps import get_db_scoped
 from app.models.models import User
 from app.services import desktop_devices
@@ -101,15 +104,58 @@ def _package_branch(action: str) -> bool:
     return row is not None and row.runner == "package" and not legacy_desktop(action)
 
 
-def _recognized(header: str | None, user_id: int) -> PackageProof:
-    proof = recognize_package(header)
-    if not isinstance(proof, PackageProof) or proof.user_id != user_id:
-        raise HTTPException(status_code=403, detail=_DENIAL)
-    return proof
-
-
 def _header(request: Request) -> str | None:
     return request.headers.get("x-omni-package")
+
+
+def _cookie_user_id(request: Request) -> int | None:
+    token = request.cookies.get(settings.session_cookie_name)
+    if not token:
+        return None
+    try:
+        user_id = load_session_token(token)
+    except SignatureExpired:
+        raise HTTPException(status_code=401, detail="会话已过期，请重新登录") from None
+    except BadSignature:
+        raise HTTPException(status_code=401, detail="会话无效，请重新登录") from None
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="用户不可用")
+        return int(user.id)
+    finally:
+        db.close()
+
+
+def _resolve_desktop_caller(request: Request) -> tuple[int, PackageProof]:
+    """Package proof alone in desktop mode. Cookie plus package proof in VM mode."""
+    header = _header(request)
+    if settings.desktop_local_mode:
+        proof = recognize_package(header)
+        if not isinstance(proof, PackageProof):
+            raise HTTPException(status_code=403, detail=_DENIAL)
+        cookie_user_id = _cookie_user_id(request)
+        if cookie_user_id is not None and cookie_user_id != proof.user_id:
+            raise HTTPException(status_code=403, detail=_DENIAL)
+        return int(proof.user_id), proof
+    cookie_user_id = _cookie_user_id(request)
+    if cookie_user_id is None:
+        raise HTTPException(status_code=401, detail="未登录")
+    proof = recognize_package(header)
+    if not isinstance(proof, PackageProof) or proof.user_id != cookie_user_id:
+        raise HTTPException(status_code=403, detail=_DENIAL)
+    return cookie_user_id, proof
+
+
+def _desktop_call(request: Request):
+    user_id, proof = _resolve_desktop_caller(request)
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        yield user_id, proof, db
+    finally:
+        db.close()
 
 
 def _closed(exc: LocalClosed) -> HTTPException:
@@ -119,18 +165,16 @@ def _closed(exc: LocalClosed) -> HTTPException:
 @router.post("/propose")
 def propose(
     body: LocalRequest,
-    request: Request,
-    db: Session = Depends(get_db_scoped),
-    current_user: User = Depends(get_current_user),
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    user_id, proof, db = bundle
     if body.session_id is None:
         raise HTTPException(status_code=422, detail="会话无效")
     try:
         action = parse_local_action(body.action, body.local_target, body.local_args, body.device_id)
         offer = propose_local(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             session_id=body.session_id,
             action=action,
             proof=proof,
@@ -143,18 +187,16 @@ def propose(
 @router.post("/commit")
 def commit(
     body: LocalRequest,
-    request: Request,
-    db: Session = Depends(get_db_scoped),
-    current_user: User = Depends(get_current_user),
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    user_id, proof, db = bundle
     if _package_branch(body.action):
         if body.device_id is None:
             raise HTTPException(status_code=422, detail="缺少设备")
         try:
             return commit_package(
                 db,
-                user_id=current_user.id,
+                user_id=user_id,
                 token=body.confirm_token,
                 action=body.action,
                 fingerprint=body.fingerprint or "",
@@ -167,7 +209,7 @@ def commit(
         action = parse_local_action(body.action, body.local_target, body.local_args, body.device_id)
         return commit_local(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             token=body.confirm_token,
             action=action,
             proof=proof,
@@ -179,18 +221,16 @@ def commit(
 @router.post("/finish")
 def finish(
     body: LocalRequest,
-    request: Request,
-    db: Session = Depends(get_db_scoped),
-    current_user: User = Depends(get_current_user),
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    user_id, proof, db = bundle
     if _package_branch(body.action):
         if body.device_id is None:
             raise HTTPException(status_code=422, detail="缺少设备")
         try:
             return finish_package(
                 db,
-                user_id=current_user.id,
+                user_id=user_id,
                 token=body.confirm_token,
                 request_id=body.request_id,
                 action=body.action,
@@ -205,7 +245,7 @@ def finish(
         action = parse_local_action(body.action, body.local_target, body.local_args, body.device_id)
         return finish_local(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             token=body.confirm_token,
             request_id=body.request_id,
             action=action,
@@ -221,6 +261,8 @@ def enroll_device(
     db: Session = Depends(get_db_scoped),
     current_user: User = Depends(get_current_user),
 ):
+    if settings.desktop_local_mode:
+        raise HTTPException(status_code=404, detail="未找到")
     try:
         device_id, token, label = desktop_devices.enroll(
             db, user_id=current_user.id, label=body.label
@@ -250,16 +292,58 @@ def revoke_device(
     return {"id": revoked}
 
 
-@router.post("/work/claim")
-def work_claim(
-    body: WorkClaim,
+@router.get("/local/binding")
+def local_binding(request: Request):
+    if not settings.desktop_local_mode:
+        raise HTTPException(status_code=404, detail="未找到")
+    view = desktop_devices.local_device_view(request.headers.get("x-omni-package"))
+    state = view["state"]
+    if state == "not_enrolled":
+        raise HTTPException(status_code=409, detail="not_enrolled")
+    if state == "revoked":
+        raise HTTPException(status_code=403, detail="revoked")
+    if state != "active":
+        raise HTTPException(status_code=403, detail="forbidden")
+    return {
+        "device_id": view["device_id"],
+        "user_id": view["user_id"],
+        "label": view["label"],
+    }
+
+
+@router.get("/local/status")
+def local_status(_current_user: User = Depends(get_current_user)):
+    if not settings.desktop_local_mode:
+        raise HTTPException(status_code=404, detail="未找到")
+    return desktop_devices.local_status()
+
+
+@router.post("/devices/local/recreate")
+def recreate_local_device(
     request: Request,
     db: Session = Depends(get_db_scoped),
     current_user: User = Depends(get_current_user),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    if not settings.desktop_local_mode:
+        raise HTTPException(status_code=404, detail="未找到")
+    if not desktop_devices.recreate_signature_ok(request.headers):
+        raise HTTPException(status_code=403, detail="forbidden")
     try:
-        return claim_work(db, user_id=current_user.id, proof=proof, device_id=body.device_id)
+        return desktop_devices.recreate_local_device(db, user_id=current_user.id)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="forbidden") from None
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="设备已存在") from None
+
+
+@router.post("/work/claim")
+def work_claim(
+    body: WorkClaim,
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
+):
+    user_id, proof, db = bundle
+    try:
+        return claim_work(db, user_id=user_id, proof=proof, device_id=body.device_id)
     except LocalClosed as exc:
         raise _closed(exc) from None
 
@@ -267,15 +351,13 @@ def work_claim(
 @router.post("/work/reconcile")
 def work_reconcile(
     body: WorkReconcile,
-    request: Request,
-    db: Session = Depends(get_db_scoped),
-    current_user: User = Depends(get_current_user),
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    user_id, proof, db = bundle
     try:
         return reconcile_work(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             proof=proof,
             device_id=body.device_id,
             inflight_ids=body.inflight_ids,
@@ -288,15 +370,13 @@ def work_reconcile(
 @router.post("/work/finish")
 def work_finish(
     body: WorkFinish,
-    request: Request,
-    db: Session = Depends(get_db_scoped),
-    current_user: User = Depends(get_current_user),
+    bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
-    proof = _recognized(_header(request), current_user.id)
+    user_id, proof, db = bundle
     try:
         return finish_work(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             proof=proof,
             device_id=body.device_id,
             request_id=body.request_id,

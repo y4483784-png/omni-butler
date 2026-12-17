@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import sys
@@ -34,11 +35,105 @@ _POLL_SECONDS = 2.0
 _FILE_STATE_LOCK = threading.Lock()
 
 
+_GATE: contextvars.ContextVar["DeviceGate | None"] = contextvars.ContextVar(
+    "omni_device_gate",
+    default=None,
+)
+
+
+class DeviceGate:
+    """Mutable local binding. Threads share the object, not a copied flag."""
+
+    def __init__(self) -> None:
+        self.device_id: int | None = None
+        self.paused = False
+        self.reason = ""
+        self._lock = threading.Lock()
+
+    def snapshot(self) -> tuple[int | None, bool]:
+        with self._lock:
+            return self.device_id, self.paused
+
+    def ready(self, device_id: int) -> None:
+        with self._lock:
+            self.device_id = int(device_id)
+            self.paused = False
+            self.reason = ""
+
+    def pause(self, reason: str = "revoked") -> None:
+        with self._lock:
+            self.paused = True
+            self.device_id = None
+            self.reason = reason
+
+    def pause_reason(self) -> str:
+        with self._lock:
+            return self.reason
+
+    def clear_id(self) -> None:
+        with self._lock:
+            self.device_id = None
+            self.paused = False
+            self.reason = ""
+
+
+def local_mode() -> bool:
+    return os.environ.get("DESKTOP_LOCAL_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def enrolled_device_id() -> int:
+    gate = _GATE.get()
+    if gate is not None:
+        device_id, paused = gate.snapshot()
+        if paused or device_id is None:
+            raise RuntimeError("DESKTOP_DEVICE_ID")
+        return int(device_id)
     raw = os.environ.get("DESKTOP_DEVICE_ID", "").strip()
     if not raw.isdigit():
         raise RuntimeError("DESKTOP_DEVICE_ID")
     return int(raw)
+
+
+def binding_state(status: int, detail: object) -> str:
+    text = detail if isinstance(detail, str) else ""
+    if status == 200:
+        return "ready"
+    if status == 409 and text == "not_enrolled":
+        return "not_enrolled"
+    if status == 403 and text == "revoked":
+        return "revoked"
+    if status in (401, 403):
+        return "forbidden"
+    return "retry"
+
+
+def apply_binding(gate: DeviceGate, state: str, device_id: object = None) -> str:
+    if state == "ready" and type(device_id) is int:
+        gate.ready(device_id)
+        return "ready"
+    if state == "not_enrolled":
+        gate.clear_id()
+        return "not_enrolled"
+    if state == "revoked":
+        gate.pause("revoked")
+        return state
+    if state == "forbidden":
+        gate.pause("forbidden")
+        return state
+    return state
+
+
+def parse_worker_command(line: str) -> str | None:
+    try:
+        raw = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(raw, dict) or "confirm_token" in raw:
+        return None
+    command = raw.get("cmd")
+    if command in {"resume", "rebind"}:
+        return command
+    return None
 
 
 def state_dir() -> Path:
@@ -73,6 +168,16 @@ class UrllibTransport:
         if self.cookie:
             headers["Cookie"] = self.cookie
         request = urllib.request.Request(self.base + path, data=data, headers=headers, method="POST")
+        return self._json(request)
+
+    def get(self, path: str) -> dict:
+        headers = {"X-Omni-Package": self.token}
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+        request = urllib.request.Request(self.base + path, headers=headers, method="GET")
+        return self._json(request)
+
+    def _json(self, request: urllib.request.Request) -> dict:
         with urllib.request.urlopen(request, timeout=30) as response:
             parsed = json.loads(response.read().decode("utf-8"))
         if not isinstance(parsed, dict):
@@ -356,12 +461,14 @@ def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
     return {"confirm_token": token, "ok": True, "kind": "finished"}
 
 
-def confirm_loop(stream, reply, transport, directory: Path, stop: threading.Event) -> None:
+def confirm_loop(stream, reply, transport, directory: Path, stop: threading.Event, *, on_line=None) -> None:
     while not stop.is_set():
         line = stream.readline()
         if line == "":
             stop.set()
             return
+        if on_line is not None and on_line(line):
+            continue
         offer = parse_confirm(line)
         if offer is None:
             continue
@@ -371,6 +478,50 @@ def confirm_loop(stream, reply, transport, directory: Path, stop: threading.Even
             body = {"confirm_token": offer["confirm_token"], "ok": False, "kind": "error"}
         reply.write(json.dumps(body, ensure_ascii=False) + "\n")
         reply.flush()
+
+
+def error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read()
+    except Exception:
+        raw = b""
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return ""
+    if isinstance(parsed, dict) and isinstance(parsed.get("detail"), str):
+        return parsed["detail"]
+    return ""
+
+
+def raise_for_legacy_http(exc: urllib.error.HTTPError) -> None:
+    if exc.code in (401, 403):
+        raise SystemExit(0) from exc
+
+
+def refresh_binding(transport, gate: DeviceGate) -> str:
+    try:
+        body = transport.get("/api/desktop/local/binding")
+    except urllib.error.HTTPError as exc:
+        return apply_binding(gate, binding_state(exc.code, error_detail(exc)))
+    return apply_binding(gate, "ready", body.get("device_id"))
+
+
+def report_device(reply, state: str) -> None:
+    if state != "revoked":
+        return
+    reply.write(
+        json.dumps(
+            {
+                "kind": "device",
+                "state": "paused_revoked",
+                "detail": "本机设备已撤销（本地工具已停用）",
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+    reply.flush()
 
 
 def pickup_loop(transport, directory: Path, stop: threading.Event, *, recover_first: bool = True) -> None:
@@ -402,25 +553,111 @@ def adopt_processes() -> None:
     process_registry.recover_from_checkpoint()
 
 
+def _package_token() -> str:
+    if local_mode():
+        local = os.environ.get("OMNI_LOCAL_DESKTOP_TOKEN", "").strip()
+        if local:
+            return local
+    return os.environ.get("DESKTOP_PACKAGE_TOKEN", "").strip()
+
+
+def _on_local_line(line: str, reply, transport, gate: DeviceGate) -> bool:
+    command = parse_worker_command(line)
+    if command in {"resume", "rebind"}:
+        gate.clear_id()
+        state = refresh_binding(transport, gate)
+        if state == "revoked":
+            report_device(reply, state)
+        return True
+    _device_id, paused = gate.snapshot()
+    if paused and parse_confirm(line) is not None:
+        reply.write(json.dumps({"ok": False, "kind": "paused_revoked"}, ensure_ascii=False) + "\n")
+        reply.flush()
+        return True
+    return False
+
+
+def local_pickup_loop(transport, directory: Path, stop: threading.Event, reply, gate: DeviceGate) -> None:
+    recovered = False
+    reported = False
+    while not stop.is_set():
+        _device_id, paused = gate.snapshot()
+        if paused:
+            if not reported and gate.pause_reason() == "revoked":
+                report_device(reply, "revoked")
+                reported = True
+            stop.wait(_POLL_SECONDS)
+            continue
+        reported = False
+        if gate.snapshot()[0] is None:
+            state = refresh_binding(transport, gate)
+            if state == "revoked":
+                continue
+            if state != "ready":
+                stop.wait(_POLL_SECONDS)
+                continue
+        if not recovered:
+            try:
+                recover_local(transport, directory)
+                recovered = True
+            except urllib.error.HTTPError as exc:
+                if exc.code in (401, 403, 409):
+                    refresh_binding(transport, gate)
+                    recovered = False
+                    if gate.pause_reason() != "revoked":
+                        stop.wait(_POLL_SECONDS)
+                    continue
+                stop.wait(_POLL_SECONDS)
+                continue
+            except Exception:
+                stop.wait(_POLL_SECONDS)
+                continue
+        try:
+            worked = pickup_once(transport, directory)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403, 409):
+                refresh_binding(transport, gate)
+                recovered = False
+                if gate.pause_reason() != "revoked":
+                    stop.wait(_POLL_SECONDS)
+                continue
+            worked = False
+        except Exception:
+            worked = False
+        if not worked:
+            stop.wait(_POLL_SECONDS)
+
+
 def main() -> None:
     configure_stdio()
     adopt_processes()
     reply = sys.stdout
     sys.stdout = sys.stderr
     base = os.environ.get("DESKTOP_API_URL", "").strip()
-    token = os.environ.get("DESKTOP_PACKAGE_TOKEN", "").strip()
+    token = _package_token()
     if not base or not token:
         raise SystemExit("DESKTOP_API_URL")
-    transport = UrllibTransport(base, token, os.environ.get("DESKTOP_COOKIE", ""))
+    cookie = "" if local_mode() else os.environ.get("DESKTOP_COOKIE", "")
+    transport = UrllibTransport(base, token, cookie)
     directory = state_dir()
+    stop = threading.Event()
+    if local_mode():
+        gate = DeviceGate()
+        _GATE.set(gate)
+        threading.Thread(
+            target=confirm_loop,
+            args=(sys.stdin, reply, transport, directory, stop),
+            kwargs={"on_line": lambda line: _on_local_line(line, reply, transport, gate)},
+            daemon=True,
+        ).start()
+        local_pickup_loop(transport, directory, stop, reply, gate)
+        return
     try:
         recover_local(transport, directory)
     except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise SystemExit(0) from exc
+        raise_for_legacy_http(exc)
     except Exception:
         pass
-    stop = threading.Event()
     threading.Thread(
         target=confirm_loop,
         args=(sys.stdin, reply, transport, directory, stop),

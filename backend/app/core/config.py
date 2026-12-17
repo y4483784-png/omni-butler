@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     )
     desktop_local_mode: bool = False
     omni_port: int = 0
+    omni_local_desktop_token: str = Field(default="", validation_alias="OMNI_LOCAL_DESKTOP_TOKEN")
+    omni_local_device_label: str = Field(default="", validation_alias="OMNI_LOCAL_DEVICE_LABEL")
+    omni_desktop_instance_id: str = Field(default="", validation_alias="OMNI_DESKTOP_INSTANCE_ID")
 
     # Async / cache
     redis_url: str = "redis://localhost:6379/0"

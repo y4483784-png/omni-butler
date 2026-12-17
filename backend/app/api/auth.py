@@ -15,8 +15,11 @@ from app.core.auth import (
     session_cookie_params,
     verify_password,
 )
+from app.core.bootstrap import clear_bootstrap_password_pending
+from app.core.config import settings
 from app.core.db import get_db
 from app.models.models import User
+from app.services import desktop_devices
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -48,6 +51,15 @@ def login(body: LoginBody, response: Response, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="用户名或密码错误")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="账号已停用")
+
+    if settings.desktop_local_mode:
+        user_id = int(user.id)
+        db.rollback()
+        desktop_devices.ensure_or_rebind_local_auto_device(db, user_id)
+        user = db.get(User, user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="用户不可用")
+    clear_bootstrap_password_pending()
 
     token = create_session_token(user.id)
     response.set_cookie(value=token, **session_cookie_params())
