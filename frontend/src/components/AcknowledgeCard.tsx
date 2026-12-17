@@ -23,7 +23,7 @@ export function AcknowledgeCard({
   }
 
   return (
-    <div data-mode="acknowledge" data-call-id={callId}>
+    <div className="schedule-card confirm-card" data-mode="acknowledge" data-call-id={callId}>
       <p>{sentence}</p>
       <button type="button" onClick={() => void submit()} disabled={accepted || !callId}>
         {accepted ? "Acknowledged" : "Acknowledge and allow one new attempt"}

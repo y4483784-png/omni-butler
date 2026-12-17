@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { listToolAudits, type ToolAuditRow } from "../api/client";
+import { useAdminDialog } from "./useAdminDialog";
 
 type Props = {
   onClose: () => void;
 };
 
 export function AuditPanel({ onClose }: Props) {
+  const dialog = useAdminDialog(onClose);
   const [rows, setRows] = useState<ToolAuditRow[]>([]);
   const [error, setError] = useState("");
 
@@ -16,8 +18,7 @@ export function AuditPanel({ onClose }: Props) {
   }, []);
 
   return (
-    <div className="admin-overlay" onClick={onClose}>
-      <div className="admin-card audit-card" onClick={(e) => e.stopPropagation()}>
+    <dialog className="admin-card audit-card" ref={dialog.ref} onClick={dialog.onClick} onCancel={dialog.onCancel}>
         <h2>工具审计</h2>
         <p className="auth-sub">谁在何时调用了搜索 / 沙箱 / 日程。容器重建后仍保留在数据库。</p>
         {error ? <p className="auth-error">{error}</p> : null}
@@ -37,7 +38,7 @@ export function AuditPanel({ onClose }: Props) {
                 <tr key={row.id}>
                   <td>{row.created_at.replace("T", " ").slice(0, 19)}</td>
                   <td>{row.user_id ?? "—"}</td>
-                  <td>{row.tool || "—"}</td>
+                  <td className="audit-tool">{row.tool || "—"}</td>
                   <td>{row.decision}</td>
                   <td className="audit-rid" title={row.request_id}>
                     {row.request_id.slice(0, 8) || "—"}
@@ -53,7 +54,6 @@ export function AuditPanel({ onClose }: Props) {
             关闭
           </button>
         </div>
-      </div>
-    </div>
+    </dialog>
   );
 }

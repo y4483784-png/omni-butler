@@ -45,7 +45,7 @@ export function MeetingBriefCard({
   const button = consentLabel(view);
 
   return (
-    <div className="schedule-card">
+    <div className="schedule-card confirm-card">
       {meeting ? (
         <div>
           <div className="schedule-head">

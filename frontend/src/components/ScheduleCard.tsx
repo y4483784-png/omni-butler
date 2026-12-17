@@ -526,7 +526,7 @@ export function ScheduleCard({
       ? `${(card.start_at || "").slice(0, 10)} 全天`.trim()
       : formatWhen(card.start_at, card.end_at);
     return (
-      <div className="schedule-card is-locked">
+      <div className="schedule-card confirm-card is-locked">
         <div className="schedule-head">
           <strong>{card.title || "（无标题）"}</strong>
           <span className="schedule-status">来自 Google</span>
@@ -538,7 +538,7 @@ export function ScheduleCard({
 
   if (mode === "list") {
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         {items.length ? (
           <ul className="schedule-list">
             {items.map((item, index) => (
@@ -595,7 +595,7 @@ export function ScheduleCard({
 
   if (mode === "suggest") {
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <div className="schedule-head">
           <strong>空闲时段</strong>
           <span className="schedule-status">仅供选择</span>
@@ -623,7 +623,7 @@ export function ScheduleCard({
   const showForm = mode !== "choose";
 
   return (
-    <div className={`schedule-card ${locked && card.phase !== "draft" ? "is-cancelled" : ""} ${locked ? "is-locked" : ""}`}>
+    <div className={`schedule-card confirm-card ${locked && card.phase !== "draft" ? "is-cancelled" : ""} ${locked ? "is-locked" : ""}`}>
       <div className="schedule-head">
         <strong>{title || card.title || "日程"}</strong>
         <span className="schedule-status">{statusLabel}</span>
@@ -749,7 +749,11 @@ export function ScheduleCard({
                 先不删
               </button>
             ) : null}
-            <button type="submit" className="ghost-btn" disabled={locked || busy || mode === "choose"}>
+            <button
+              type="submit"
+              className={mode === "cancel" ? "btn-danger" : "btn-primary"}
+              disabled={locked || busy || mode === "choose"}
+            >
               {confirmLabel}
             </button>
           </div>

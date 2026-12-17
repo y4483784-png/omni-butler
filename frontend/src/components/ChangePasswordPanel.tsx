@@ -1,11 +1,13 @@
 import { FormEvent, useState } from "react";
 import { changePassword } from "../api/client";
+import { useAdminDialog } from "./useAdminDialog";
 
 type Props = {
   onClose: () => void;
 };
 
 export function ChangePasswordPanel({ onClose }: Props) {
+  const dialog = useAdminDialog(onClose);
   const [password, setPassword] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -36,8 +38,8 @@ export function ChangePasswordPanel({ onClose }: Props) {
   }
 
   return (
-    <div className="admin-overlay" onClick={onClose}>
-      <form className="admin-card" onClick={(e) => e.stopPropagation()} onSubmit={onSubmit}>
+    <dialog className="admin-card" ref={dialog.ref} onClick={dialog.onClick} onCancel={dialog.onCancel}>
+      <form onSubmit={onSubmit}>
         <h2>修改密码</h2>
         <label className="auth-label">
           当前密码
@@ -85,6 +87,6 @@ export function ChangePasswordPanel({ onClose }: Props) {
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 }

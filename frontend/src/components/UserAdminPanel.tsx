@@ -1,11 +1,13 @@
 import { FormEvent, useState } from "react";
 import { createUser } from "../api/client";
+import { useAdminDialog } from "./useAdminDialog";
 
 type Props = {
   onClose: () => void;
 };
 
 export function UserAdminPanel({ onClose }: Props) {
+  const dialog = useAdminDialog(onClose);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -32,8 +34,8 @@ export function UserAdminPanel({ onClose }: Props) {
   }
 
   return (
-    <div className="admin-overlay" onClick={onClose}>
-      <form className="admin-card" onClick={(e) => e.stopPropagation()} onSubmit={onSubmit}>
+    <dialog className="admin-card" ref={dialog.ref} onClick={dialog.onClick} onCancel={dialog.onCancel}>
+      <form onSubmit={onSubmit}>
         <h2>创建用户</h2>
         <label className="auth-label">
           用户名
@@ -71,6 +73,6 @@ export function UserAdminPanel({ onClose }: Props) {
           </button>
         </div>
       </form>
-    </div>
+    </dialog>
   );
 }

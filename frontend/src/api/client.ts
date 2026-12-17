@@ -1,4 +1,5 @@
 import type { ChatImagePayload, LocalImagePreview } from "../chatImage";
+import { parseLocalDeviceStatus, type LocalDeviceStatus } from "../desktop/bridge";
 
 export interface AuthUser {
   id: number;
@@ -338,6 +339,12 @@ export async function listDevices(): Promise<DesktopDevice[]> {
   const r = await apiFetch("/api/desktop/devices");
   if (!r.ok) throw new Error(await parseError(r, "加载设备失败"));
   return r.json();
+}
+
+export async function getLocalDeviceStatus(): Promise<LocalDeviceStatus> {
+  const r = await apiFetch("/api/desktop/local/status");
+  if (!r.ok) throw new Error(await parseError(r, "加载本机设备状态失败"));
+  return parseLocalDeviceStatus(await r.json());
 }
 
 export async function revokeDevice(id: number): Promise<{ id: number }> {

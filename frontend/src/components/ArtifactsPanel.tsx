@@ -1,30 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import hljs from "highlight.js";
 import { useStore } from "../store/useStore";
 import { ChartArtifact } from "./ChartArtifact";
 import { DocumentArtifact } from "./DocumentArtifact";
 
-const THEME_KEY = "omni-artifact-code-theme";
-
-function loadCodeTheme(): "dark" | "light" {
-  try {
-    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
-  } catch {
-    return "dark";
-  }
-}
-
 export function ArtifactsPanel() {
   const { artifact, artifactOpen, closeArtifact } = useStore();
-  const [codeTheme, setCodeTheme] = useState<"dark" | "light">(loadCodeTheme);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(THEME_KEY, codeTheme);
-    } catch {
-      /* ignore */
-    }
-  }, [codeTheme]);
 
   const looksChart = Boolean(
     artifact?.kind === "image" ||
@@ -63,7 +44,7 @@ export function ArtifactsPanel() {
   const imgSrc = artifact.imageUrl || (artifact.content.startsWith("data:image") ? artifact.content : "");
 
   return (
-    <aside className="artifacts" data-code-theme={codeTheme} aria-label="Artifact 面板">
+    <aside className="artifacts" data-code-theme="light" aria-label="Artifact 面板">
       <div className="artifacts-head">
         <div className="artifacts-meta">
           <span className="artifacts-label">Artifact</span>
@@ -74,19 +55,9 @@ export function ArtifactsPanel() {
         </div>
         <div className="artifacts-actions">
           {kind === "code" ? (
-            <>
-              <button
-                type="button"
-                className="ghost-btn"
-                title="切换语法高亮主题"
-                onClick={() => setCodeTheme((t) => (t === "dark" ? "light" : "dark"))}
-              >
-                {codeTheme === "dark" ? "浅色高亮" : "深色高亮"}
-              </button>
-              <button type="button" className="ghost-btn" onClick={copy}>
-                复制
-              </button>
-            </>
+            <button type="button" className="ghost-btn" onClick={copy}>
+              复制
+            </button>
           ) : null}
           {isDoc ? (
             <button type="button" className="ghost-btn" onClick={copy}>

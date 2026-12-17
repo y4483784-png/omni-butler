@@ -38,7 +38,7 @@ export function ErrandCard({
   const address = [errand.ship_to.region, errand.ship_to.address].filter(Boolean).join(" ");
 
   return (
-    <div className="schedule-card">
+    <div className="schedule-card confirm-card">
       <div className="schedule-head">
         <strong>{errand.merchant_key}</strong>
       </div>
@@ -52,7 +52,7 @@ export function ErrandCard({
       <div className="schedule-meta">金额上限 {errand.amount_cap}</div>
       {confirmed ? null : (
         <div className="schedule-actions">
-          <button type="button" className="ghost-btn" disabled={posting} onClick={() => void confirm()}>
+          <button type="button" className="btn-primary" disabled={posting} onClick={() => void confirm()}>
             确认下单
           </button>
         </div>
