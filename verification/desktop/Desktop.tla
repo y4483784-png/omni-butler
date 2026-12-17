@@ -110,6 +110,8 @@ ContinueSameJob ==
   /\ phase = "unknown" => continued = "none"
   /\ phase = "stopped" => continued = "none"
 
+\* Local mode closes WebEnroll. POST /api/desktop/devices returns 404.
+\* A browser has neither PackageProof nor the 30s HMAC, so it cannot run a local tool or recreate the device.
 WebStillDenied == phase = "web" => performed = 0
 
 ====
