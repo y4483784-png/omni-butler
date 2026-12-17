@@ -1,5 +1,3 @@
-"""Local mode claims reads, confirms writes once, and recovers a crashed worker."""
-
 from __future__ import annotations
 
 import json

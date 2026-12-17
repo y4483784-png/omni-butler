@@ -433,7 +433,6 @@ def _confirm_left_behind(directory: Path, request_id: str) -> bool:
 
 
 def _finish_lost(offer: dict, committed: dict, directory: Path, transport) -> dict:
-    """The server armed the confirm and this process died before begin_inflight."""
     request_id = str(committed.get("request_id") or "")
     action = str(committed.get("action") or offer["action"])
     arguments = committed.get("arguments") if isinstance(committed.get("arguments"), dict) else {}

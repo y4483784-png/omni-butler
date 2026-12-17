@@ -42,7 +42,6 @@ def _windows_shaped(path: str) -> bool:
 
 
 def windows_key(path: str) -> str:
-    """Windows path identity without ``normcase``. A POSIX path is returned unchanged."""
     if _windows_shaped(path):
         return ntpath.normpath(path)
     return path
@@ -59,8 +58,6 @@ def resolve_path(path: str, workdir: str) -> str:
 
     A missing path uses the nearest existing ancestor's realpath and keeps the
     remaining segments, so ``..`` and a symlink parent cannot leave the root.
-    A Windows-shaped path that does not exist on this host returns its
-    ``ntpath.normpath`` form, so ``..`` is collapsed before the allowlist check.
     """
     raw = str(path or "")
     base = str(workdir or "")
@@ -94,7 +91,6 @@ def _inside(resolved: str, root: str) -> bool:
     except ValueError:
         return False
     if pathmod is ntpath:
-        # Drive letters differ in case. windows_key keeps the casing file-state stores.
         return ntpath.normcase(common) == ntpath.normcase(right)
     return common == right
 

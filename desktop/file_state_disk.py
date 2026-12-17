@@ -66,7 +66,6 @@ def _path(state_dir: Path, task_id: str) -> Path:
 
 
 def _fold_file_state(payload: dict) -> dict:
-    """Fold Windows-shaped read and writer keys. POSIX keys stay as stored."""
     folded = dict(payload)
     for name in ("reads", "writers"):
         table = payload.get(name)
