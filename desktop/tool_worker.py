@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextvars
 import json
 import os
 import sys
@@ -35,10 +34,13 @@ _POLL_SECONDS = 2.0
 _FILE_STATE_LOCK = threading.Lock()
 
 
-_GATE: contextvars.ContextVar["DeviceGate | None"] = contextvars.ContextVar(
-    "omni_device_gate",
-    default=None,
-)
+_gate: DeviceGate | None = None
+
+
+def install_gate(gate: "DeviceGate | None") -> None:
+    """Share the local binding with the confirm thread and the pickup thread."""
+    global _gate
+    _gate = gate
 
 
 class DeviceGate:
@@ -82,7 +84,7 @@ def local_mode() -> bool:
 
 
 def enrolled_device_id() -> int:
-    gate = _GATE.get()
+    gate = _gate
     if gate is not None:
         device_id, paused = gate.snapshot()
         if paused or device_id is None:
@@ -643,7 +645,7 @@ def main() -> None:
     stop = threading.Event()
     if local_mode():
         gate = DeviceGate()
-        _GATE.set(gate)
+        install_gate(gate)
         threading.Thread(
             target=confirm_loop,
             args=(sys.stdin, reply, transport, directory, stop),

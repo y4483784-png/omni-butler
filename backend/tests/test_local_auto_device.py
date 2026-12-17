@@ -10,6 +10,7 @@ import time
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -32,14 +33,17 @@ from app.models.models import (
     Session as ChatSession,
     TaskDelivery,
     TaskRun,
+    TaskStep,
+    ToolCall,
     User,
 )
 from app.services.desktop_devices import _digest, recreate_signature
 from app.services.desktop_runtime import reset_wait_observations, runtime_busy
 from desktop.tool_worker import (
     DeviceGate,
-    _GATE,
     binding_state,
+    confirm_loop,
+    install_gate,
     local_pickup_loop,
     parse_worker_command,
     pickup_loop,
@@ -259,6 +263,117 @@ def test_same_machine_rebinds_the_row_and_cancels_the_previous_accounts_open_wor
     )
     assert claim.status_code == 200, claim.text
     assert claim.json()["kind"] == "empty"
+
+
+def test_rebind_resumes_the_previous_accounts_waiting_task(monkeypatch) -> None:
+    token = f"local-secret-wait-{uuid4().hex}"
+    owner_name, owner_password = _named("local-wait")
+    other_name, other_password = _named("local-next")
+    _enable(monkeypatch, token)
+    owner = _person(owner_name, owner_password)
+    _person(other_name, other_password)
+    client = TestClient(__import__("app.main", fromlist=["app"]).app)
+    _login(client, owner_name, owner_password)
+    device_id = _row(token)["id"]
+    marker = uuid4().hex
+    db = SessionLocal()
+    try:
+        chat = ChatSession(user_id=owner, title="parked")
+        db.add(chat)
+        db.flush()
+        job = TaskRun(
+            user_id=owner,
+            session_id=chat.id,
+            generation=1,
+            status="waiting_resource",
+            kind="job",
+            allowed_tools="[]",
+            continuation_due=False,
+        )
+        db.add(job)
+        db.flush()
+        step = TaskStep(user_id=owner, task_run_id=job.id, seq=1, phase="awaiting_results")
+        db.add(step)
+        db.flush()
+        call = ToolCall(
+            user_id=owner,
+            task_step_id=step.id,
+            tool_call_id=f"call-{marker}",
+            position=1,
+            name="read_file",
+            arguments="{}",
+            state="awaiting_desktop",
+        )
+        db.add(call)
+        db.flush()
+        db.add(
+            DesktopWorkItem(
+                request_id=f"wait-{marker}",
+                user_id=owner,
+                device_id=None,
+                task_run_id=job.id,
+                tool_call_pk=call.id,
+                tool_call_id=call.tool_call_id,
+                action="read_file",
+                status="queued",
+            )
+        )
+        db.commit()
+        task_id = int(job.id)
+        call_id = int(call.id)
+    finally:
+        db.close()
+
+    with patch("app.tasks.job.run_job.delay") as delayed:
+        _login(client, other_name, other_password)
+    delayed.assert_called()
+    db = SessionLocal()
+    try:
+        job = db.get(TaskRun, task_id)
+        call = db.get(ToolCall, call_id)
+        item = db.query(DesktopWorkItem).filter(DesktopWorkItem.task_run_id == task_id).one()
+        assert item.status == "cancelled"
+        assert call.state == "cancelled"
+        assert job.status == "running"
+    finally:
+        db.close()
+    assert _row(token)["id"] == device_id
+
+
+def test_confirm_thread_uses_the_local_gate_without_desktop_device_id(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("DESKTOP_LOCAL_MODE", "1")
+    monkeypatch.delenv("DESKTOP_DEVICE_ID", raising=False)
+    gate = DeviceGate()
+    gate.ready(11)
+    install_gate(gate)
+    seen: dict[str, int] = {}
+
+    class Transport:
+        def post(self, path: str, body: dict) -> dict:
+            seen["device_id"] = int(body["device_id"])
+            return {"kind": "already_armed", "device_id": body["device_id"]}
+
+    stream = io.StringIO(
+        json.dumps(
+            {"confirm_token": "tok", "action": "write_file", "fingerprint": "abc"}
+        )
+        + "\n"
+    )
+    reply = io.StringIO()
+    thread = threading.Thread(
+        target=confirm_loop,
+        args=(stream, reply, Transport(), tmp_path, threading.Event()),
+    )
+    try:
+        thread.start()
+        thread.join(3)
+    finally:
+        install_gate(None)
+    assert not thread.is_alive()
+    body = json.loads(reply.getvalue().strip().splitlines()[-1])
+    assert body["ok"] is True
+    assert body["kind"] == "already_armed"
+    assert seen["device_id"] == 11
 
 
 def test_revoked_binding_stays_revoked_until_hmac_recreate(monkeypatch) -> None:
@@ -497,7 +612,7 @@ def test_local_pickup_waits_through_409_and_legacy_403_still_exits(tmp_path, mon
             raise AssertionError(path)
 
     gate = DeviceGate()
-    _GATE.set(gate)
+    install_gate(gate)
     stop = threading.Event()
     errors: list[BaseException] = []
 
@@ -512,7 +627,7 @@ def test_local_pickup_waits_through_409_and_legacy_403_still_exits(tmp_path, mon
     time.sleep(0.3)
     stop.set()
     thread.join(3)
-    _GATE.set(None)
+    install_gate(None)
     assert errors == []
     assert not thread.is_alive()
 

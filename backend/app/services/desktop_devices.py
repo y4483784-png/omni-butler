@@ -85,7 +85,7 @@ def _cancel_open_work(
     device_id: int | None = None,
     user_id: int | None = None,
     include_unstamped: bool = False,
-) -> None:
+) -> list[int]:
     clauses = []
     if device_id is not None:
         clauses.append(DesktopWorkItem.device_id == int(device_id))
@@ -94,29 +94,47 @@ def _cancel_open_work(
             and_(DesktopWorkItem.user_id == int(user_id), DesktopWorkItem.device_id.is_(None))
         )
     if not clauses:
-        return
-    (
+        return []
+    rows = (
         db.query(DesktopWorkItem)
         .filter(
             DesktopWorkItem.status.in_(("queued", "claimed")),
             or_(*clauses),
         )
-        .update({DesktopWorkItem.status: "cancelled"}, synchronize_session=False)
+        .all()
     )
+    for item in rows:
+        item.status = "cancelled"
+    if not rows:
+        return []
+    from app.services.desktop_work import release_cancelled_items
+
+    return release_cancelled_items(db, rows)
+
+
+def _dispatch_released(db: Session, task_ids: list[int]) -> None:
+    if not task_ids:
+        return
+    from app.services.resume import dispatch_task
+
+    for task_id in task_ids:
+        dispatch_task(db, int(task_id))
 
 
 def revoke(db: Session, *, user_id: int, device_id: int) -> int | None:
     row = db.get(DesktopDevice, device_id)
     if row is None or row.user_id != user_id:
         return None
+    wake: list[int] = []
     if row.revoked_at is None:
         row.revoked_at = _now()
-        _cancel_open_work(db, device_id=int(row.id))
+        wake = _cancel_open_work(db, device_id=int(row.id))
         try:
             db.commit()
         except Exception:
             db.rollback()
             raise
+        _dispatch_released(db, wake)
     return row.id
 
 
@@ -178,8 +196,11 @@ def _ensure_on(db: Session, user_id: int, token: str) -> str:
         return "unchanged"
     previous = int(row.user_id)
     row.user_id = int(user_id)
-    _cancel_open_work(db, device_id=int(row.id), user_id=previous, include_unstamped=True)
+    wake = _cancel_open_work(
+        db, device_id=int(row.id), user_id=previous, include_unstamped=True
+    )
     db.commit()
+    _dispatch_released(db, wake)
     return "rebound"
 
 
