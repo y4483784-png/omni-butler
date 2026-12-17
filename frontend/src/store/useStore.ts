@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { SessionSummary, ChatMsg, SessionJobRow } from "../api/client";
+import type { SessionSummary, ChatMsg, SessionJobRow, Capabilities } from "../api/client";
 import { previewUrls, releasePreviewUrls } from "../composerImages";
 
 import type { ChartPoint } from "../utils/chartPoints";
@@ -27,16 +27,21 @@ export interface SessionChatState {
   hydrated: boolean;
 }
 
+export const DEFAULT_BOT_ID = "default";
+
 interface StoreState {
   sessions: SessionSummary[];
   activeId: number | null;
+  activeBotId: string;
   sessionChats: Record<number, SessionChatState>;
   artifact: Artifact | null;
   artifactOpen: boolean;
   useKb: boolean;
+  kbEnabled: boolean;
   kbPanelOpen: boolean;
   memoryPanelOpen: boolean;
   kbFocusIds: number[];
+  sidebarCollapsed: boolean;
   setSessions: (s: SessionSummary[]) => void;
   setActive: (id: number | null) => void;
   updateSessionTitle: (id: number, title: string) => void;
@@ -47,8 +52,10 @@ interface StoreState {
   openArtifact: (a: Artifact) => void;
   closeArtifact: () => void;
   setUseKb: (v: boolean) => void;
+  setCapabilities: (c: Capabilities) => void;
   setKbPanelOpen: (v: boolean) => void;
   setMemoryPanelOpen: (v: boolean) => void;
+  toggleSidebar: () => void;
   toggleKbFocus: (id: number) => void;
   clearKbFocus: () => void;
   resetWorkspace: () => void;
@@ -68,13 +75,16 @@ const emptyChat = (): SessionChatState => ({
 export const useStore = create<StoreState>((set) => ({
   sessions: [],
   activeId: null,
+  activeBotId: DEFAULT_BOT_ID,
   sessionChats: {},
   artifact: null,
   artifactOpen: false,
   useKb: false,
+  kbEnabled: true,
   kbPanelOpen: false,
   memoryPanelOpen: false,
   kbFocusIds: [],
+  sidebarCollapsed: false,
   setSessions: (s) => set({ sessions: s }),
   setActive: (id) => set({ activeId: id, artifactOpen: false, artifact: null }),
   updateSessionTitle: (id, title) =>
@@ -111,6 +121,12 @@ export const useStore = create<StoreState>((set) => ({
   openArtifact: (a) => set({ artifact: a, artifactOpen: true }),
   closeArtifact: () => set({ artifactOpen: false }),
   setUseKb: (v) => set({ useKb: v }),
+  setCapabilities: (c) =>
+    set(
+      c.kb_enabled
+        ? { kbEnabled: true }
+        : { kbEnabled: false, useKb: false, kbPanelOpen: false }
+    ),
   setKbPanelOpen: (v) =>
     set((state) => ({
       kbPanelOpen: v,
@@ -128,6 +144,7 @@ export const useStore = create<StoreState>((set) => ({
         : [...state.kbFocusIds, id],
     })),
   clearKbFocus: () => set({ kbFocusIds: [] }),
+  toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
   resetWorkspace: () =>
     set((state) => {
       const urls = Object.values(state.sessionChats).flatMap((chat) => previewUrls(chat.messages));

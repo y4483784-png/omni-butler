@@ -145,6 +145,9 @@ export interface ScheduleCard {
   local_args?: string[];
   fingerprint?: string;
   summary?: string;
+  call_id?: string;
+  generation?: number;
+  sentence?: string;
 }
 
 export interface CalendarEventList {
@@ -240,6 +243,34 @@ async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
     unauthorizedHandler?.();
   }
   return r;
+}
+
+export interface Capabilities {
+  kb_enabled: boolean;
+  sandbox_enabled: boolean;
+  desktop_local: boolean;
+  storage_backend: string;
+}
+
+export function parseCapabilities(payload: unknown): Capabilities {
+  const record =
+    payload !== null && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : {};
+  const kb = record.kb_enabled;
+  const storage = record.storage_backend;
+  return {
+    kb_enabled: typeof kb === "boolean" ? kb : true,
+    sandbox_enabled: record.sandbox_enabled === true,
+    desktop_local: record.desktop_local === true,
+    storage_backend: typeof storage === "string" ? storage : "s3",
+  };
+}
+
+export async function getCapabilities(): Promise<Capabilities> {
+  const r = await apiFetch("/api/capabilities");
+  if (!r.ok) throw new Error(await parseError(r, "无法读取能力开关"));
+  return parseCapabilities(await r.json());
 }
 
 export async function login(username: string, password: string): Promise<AuthUser> {
