@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from app.core.db import SessionLocal, maintenance_session, set_rls_context
+from app.core.db import SessionLocal, begin_immediate, maintenance_session, set_rls_context
 from app.models.models import MemoryItem, Message, ScheduleConfirmClaim, Session as ChatSession
 from app.services import task_run
 from app.services.calendar import draft_expires_at
@@ -184,6 +184,7 @@ def push_pulse(matter: PulseMatter) -> Shown | Suppressed:
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
+        begin_immediate(db)
         session = _latest_session(db, user_id)
         if session is None:
             return Suppressed(fingerprint)

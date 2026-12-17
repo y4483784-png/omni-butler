@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from app.api import audit, auth, calendar, chat, desktop, errand, events, kb, mail, memory, messages, sessions
 from app.core.bootstrap import ensure_bootstrap_users
 from app.core.config import check_zhipu_endpoints, settings
-from app.core.db import SessionLocal, init_db
+from app.core.db import SessionLocal, checkpoint_wal, init_db
 from app.core.health import readiness_checks
 from app.core.request_id import (
     REQUEST_ID_HEADER,
@@ -66,6 +66,11 @@ def on_startup():
         ensure_bootstrap_users(db)
     finally:
         db.close()
+
+
+@app.on_event("shutdown")
+def on_shutdown():
+    checkpoint_wal(closing=True)
 
 
 @app.get("/health")

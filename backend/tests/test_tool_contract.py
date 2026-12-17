@@ -332,13 +332,14 @@ def test_reload_keeps_unknown_and_blocks_another_insert(
         )
         assert shown is not None
         assert shown["phase"] == "unknown"
+        db.rollback()
         again = _post(plain_client, body, token)
         assert again.status_code == 409, again.text
         assert len(_insert_calls(google)) == 1
     finally:
+        db.close()
         _delete_title(title)
         _cleanup(user_id)
-        db.close()
 
 
 def test_other_user_token_writes_nothing(plain_client: TestClient):

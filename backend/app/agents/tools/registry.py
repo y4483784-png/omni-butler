@@ -427,8 +427,21 @@ def bridge_tool_defs() -> list[dict]:
     ]
 
 
+def resolve_resource_root() -> Path:
+    import os
+
+    from app.core.config import settings
+
+    resource = os.environ.get("OMNI_RESOURCE_DIR", "").strip() or (settings.omni_resource_dir or "").strip()
+    if resource:
+        return Path(resource)
+    if getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parents[4]
+
+
 def ensure_hermes_path() -> None:
-    root = Path(__file__).resolve().parents[4]
+    root = resolve_resource_root()
     vendor = root / "packages" / "hermes_basic_tools" / "vendor"
     shims = root / "packages" / "hermes_basic_tools" / "shims"
     for path in (str(shims), str(vendor)):

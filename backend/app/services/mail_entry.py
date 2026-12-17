@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.models.models import MailAcceptance, Message, ScheduleConfirmClaim
 from app.services.calendar import draft_expires_at
 from app.services.event_inbox import (
@@ -199,6 +199,7 @@ def propose_send(
     session_id: int,
     draft: OutboundMail,
 ) -> SendOffer:
+    begin_immediate(db)
     set_rls_context(db, user_id)
     try:
         _require_session(db, user_id, session_id)
@@ -287,6 +288,7 @@ def commit_send(
     token: str,
     draft: OutboundMail,
 ) -> ReceiptView:
+    begin_immediate(db)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
         raise MailClosed(409, CONFIRM_DETAIL["missing"])
@@ -366,6 +368,7 @@ def _write_acceptance(
     provider_id: str,
     parts: dict,
 ) -> ReceiptView:
+    begin_immediate(db)
     set_rls_context(db, user_id)
     claim = (
         db.query(ScheduleConfirmClaim)

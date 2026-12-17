@@ -22,9 +22,12 @@ def readiness_checks() -> tuple[dict[str, str], bool]:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
         checks["postgres"] = "ok"
+        checks["db"] = "ok"
     except Exception as exc:
         checks["postgres"] = f"fail:{type(exc).__name__}"
+        checks["db"] = checks["postgres"]
         ok = False
+    checks["db_dialect"] = engine.dialect.name
 
     if not settings.redis_enabled:
         checks["redis"] = "disabled"

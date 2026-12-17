@@ -23,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.db import begin_immediate
 from app.core.llm import Role, complete_json
 from app.models.models import SOURCE_ACTOR, MemoryItem, MemoryLedger
 
@@ -378,6 +379,7 @@ def _locked_live(
     key: str,
     memory_id: int | None,
 ) -> MemoryItem | None:
+    begin_immediate(db)
     if memory_id is not None:
         row = (
             db.query(MemoryItem)
@@ -396,6 +398,7 @@ def _locked_live(
 
 
 def _latest_applied(db: Session, user_id: int, kind: str, key: str) -> MemoryLedger | None:
+    begin_immediate(db)
     return (
         db.query(MemoryLedger)
         .filter(
@@ -553,6 +556,7 @@ def store_memories(
     uid = int(user_id)
     if uid < 1:
         return 0
+    begin_immediate(db)
     existing = list_memories(db, uid, limit=max(40, int(settings.memory_max_items)))
     existing_keys = {(r.kind or "", r.key or "") for r in existing}
     cap = int(settings.memory_max_items)
@@ -659,6 +663,7 @@ def remember_from_turn(
     uid = int(user_id)
     if uid < 1:
         return 0
+    begin_immediate(db)
     if generation is not None and _turn_recorded(db, uid, generation):
         return 0
     user_text = (user_message or "").strip()
@@ -724,6 +729,7 @@ def create_memory(
     if not item:
         raise ValueError("记忆条目无效：请填写类型、键名和内容")
     uid = int(user_id)
+    begin_immediate(db)
     _commit_change(
         db,
         PersonWrite(
@@ -759,6 +765,7 @@ def update_memory(
     if not item:
         raise ValueError("记忆条目无效：请填写类型、键名和内容")
 
+    begin_immediate(db)
     clash = (
         db.query(MemoryItem)
         .filter(
@@ -790,6 +797,7 @@ def update_memory(
 
 
 def delete_memory(db: Session, row: MemoryItem) -> None:
+    begin_immediate(db)
     _commit_change(
         db,
         PersonWrite(
@@ -869,6 +877,7 @@ def settle_pending(
     uid = int(user_id or 0)
     if uid < 1 or decision not in {"restored", "discarded"}:
         return None
+    begin_immediate(db)
     row = (
         db.query(MemoryLedger)
         .filter(MemoryLedger.id == int(ledger_id), MemoryLedger.user_id == uid)

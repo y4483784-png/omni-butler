@@ -4,22 +4,34 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
 
 from app.agents.harness.constitution import load_constitution
+from app.core.config import settings
 from app.core.request_id import get_request_id
 
-_AUDIT_DIR = Path(__file__).resolve().parents[3] / "data" / "harness"
 logger = logging.getLogger(__name__)
+
+
+def _audit_dir() -> Path:
+    audit = os.environ.get("OMNI_AUDIT_DIR", "").strip() or (settings.omni_audit_dir or "").strip()
+    if audit:
+        return Path(audit)
+    data = os.environ.get("OMNI_DATA_DIR", "").strip() or (settings.omni_data_dir or "").strip()
+    if data:
+        return Path(data) / "harness"
+    return Path(__file__).resolve().parents[3] / "data" / "harness"
 
 
 def _audit_path() -> Path:
     cfg = load_constitution().get("audit") or {}
     name = str(cfg.get("filename") or "harness-audit.jsonl")
-    _AUDIT_DIR.mkdir(parents=True, exist_ok=True)
-    return _AUDIT_DIR / name
+    directory = _audit_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / name
 
 
 def _redact_args(args: dict[str, Any]) -> dict[str, Any]:

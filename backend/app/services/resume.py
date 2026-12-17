@@ -9,6 +9,7 @@ from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.db import begin_immediate
 from app.models.models import SESSION_EVENT_KINDS, ScheduleConfirmClaim, SessionEvent, TaskRun, TaskStep, ToolCall
 
 _INSERT_CURSOR_POSTGRES = """
@@ -144,20 +145,7 @@ def _dialect(db: Session) -> str:
 
 
 def _begin_publication(db: Session) -> None:
-    if _dialect(db) != "sqlite":
-        return
-    connection = db.connection()
-    raw = connection.connection.dbapi_connection
-    if raw.in_transaction:
-        return
-    raw.isolation_level = None
-    connection.exec_driver_sql("BEGIN IMMEDIATE")
-
-    def _restore(_session) -> None:
-        raw.isolation_level = ""
-
-    event.listen(db, "after_commit", _restore, once=True)
-    event.listen(db, "after_rollback", _restore, once=True)
+    begin_immediate(db)
 
 
 def _install_listener() -> None:
@@ -372,6 +360,7 @@ def retire_holder(db: Session, *, task_run_id: int, token: str, now: datetime | 
     moment, until = _window(now)
     from app.services.call_owner import recover_expired
 
+    begin_immediate(db)
     job = db.query(TaskRun).filter(TaskRun.id == int(task_run_id)).with_for_update().one_or_none()
     if job is not None:
         kind = recover_expired(db, job, now=moment)
@@ -431,6 +420,7 @@ def adopt(
 def dispatch_task(db: Session, task_run_id: int, *, now: datetime | None = None) -> int:
     token = uuid4().hex
     for attempt in (reserve_idle, retire_holder, reserve_waiting, reserve_resource):
+        begin_immediate(db)
         matched = attempt(db, task_run_id=int(task_run_id), token=token, now=now)
         if matched != 1:
             db.rollback()

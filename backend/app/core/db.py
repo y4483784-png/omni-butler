@@ -1,21 +1,60 @@
 from __future__ import annotations
 
+import random
 import re
+import time
 
 from sqlalchemy import create_engine, event, text
-from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.engine import URL, Engine, make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker, declarative_base
+from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
 
 _IS_SQLITE = settings.database_url.startswith("sqlite")
 _MIGRATE_URL = (settings.database_migrate_url or "").strip() or settings.database_url
 _ROLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_LOCK_BACKOFF_S = (0.020, 0.050, 0.120)
+
+
+def _sqlite_is_memory(url) -> bool:
+    parsed = make_url(url)
+    if (parsed.database or "") == ":memory:":
+        return True
+    mode = parsed.query.get("mode")
+    if mode == "memory":
+        return True
+    if isinstance(mode, (list, tuple)) and "memory" in mode:
+        return True
+    return "mode=memory" in parsed.render_as_string(hide_password=False)
+
+
+def _install_file_sqlite_pragmas(target: Engine) -> None:
+    @event.listens_for(target, "connect")
+    def _set_pragmas(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA busy_timeout=15000")
+            cursor.execute("PRAGMA journal_size_limit=67108864")
+            cursor.execute("PRAGMA temp_store=MEMORY")
+        finally:
+            cursor.close()
 
 
 def _make_engine(url: str) -> Engine:
     if url.startswith("sqlite"):
-        return create_engine(url, connect_args={"check_same_thread": False})
+        if _sqlite_is_memory(url):
+            return create_engine(url, connect_args={"check_same_thread": False})
+        built = create_engine(
+            url,
+            poolclass=NullPool,
+            connect_args={"check_same_thread": False, "timeout": 30.0},
+        )
+        _install_file_sqlite_pragmas(built)
+        return built
     return create_engine(
         url,
         pool_size=settings.db_pool_size,
@@ -97,6 +136,80 @@ def set_rls_context(db: Session, user_id: int) -> None:
         text("SELECT set_config('app.current_user_id', :uid, true)"),
         {"uid": str(int(user_id))},
     )
+
+
+def sqlite_file_url(path) -> str:
+    return URL.create("sqlite", database=str(path)).render_as_string(hide_password=False)
+
+
+def begin_immediate(session: Session) -> None:
+    bind = session.get_bind()
+    if bind is None or bind.dialect.name != "sqlite":
+        return
+    if session.info.get("sqlite_immediate"):
+        return
+    connection = session.connection()
+    raw = connection.connection.dbapi_connection
+    if raw.in_transaction:
+        raise RuntimeError(
+            "begin_immediate entered while a non-IMMEDIATE SQLite transaction is already open"
+        )
+    session.info["sqlite_immediate"] = True
+    try:
+        raw.isolation_level = None
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    except Exception:
+        session.info.pop("sqlite_immediate", None)
+        raise
+    done = False
+
+    def _restore(session, transaction) -> None:
+        nonlocal done
+        if transaction.parent is not None:
+            return
+        if done:
+            return
+        done = True
+        try:
+            raw.isolation_level = ""
+        except Exception:
+            pass
+        session.info.pop("sqlite_immediate", None)
+
+    event.listen(session, "after_transaction_end", _restore)
+
+
+def run_with_sqlite_retry(fn, *, session=None):
+    attempt = 0
+    while True:
+        try:
+            return fn()
+        except OperationalError as exc:
+            message = str(exc).lower()
+            locked = "database is locked" in message or "database is busy" in message
+            if not locked or attempt >= 3:
+                raise
+            if session is not None:
+                session.rollback()
+            time.sleep(_LOCK_BACKOFF_S[attempt] * random.uniform(0.5, 1.0))
+            attempt += 1
+
+
+def checkpoint_wal(*, closing: bool = False) -> None:
+    if engine.dialect.name != "sqlite" or _sqlite_is_memory(engine.url):
+        return
+    with engine.connect() as conn:
+        if not closing:
+            conn.exec_driver_sql("PRAGMA wal_checkpoint(PASSIVE)")
+            return
+        conn.exec_driver_sql("PRAGMA busy_timeout=0")
+        try:
+            row = conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            busy = 0 if row is None else int(row[0])
+            if busy != 0:
+                conn.exec_driver_sql("PRAGMA wal_checkpoint(PASSIVE)")
+        finally:
+            conn.exec_driver_sql("PRAGMA busy_timeout=15000")
 
 
 def _sqlite_add_column_if_missing(table: str, column: str, coltype: str) -> None:
@@ -355,6 +468,8 @@ def init_db():
     _sqlite_add_column_if_missing("sessions", "context_summary_upto_message_id", "INTEGER DEFAULT 0")
     _sqlite_add_column_if_missing("sessions", "working_state", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "citations", "TEXT DEFAULT ''")
+    _sqlite_add_column_if_missing("messages", "reasoning", "TEXT")
+    _postgres_add_column_if_missing("messages", "reasoning", "TEXT")
     _sqlite_add_column_if_missing("messages", "schedule_card", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "artifact", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "feedback", "TEXT DEFAULT ''")

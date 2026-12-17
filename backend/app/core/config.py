@@ -48,6 +48,10 @@ class Settings(BaseSettings):
     # Storage (default SQLite so the skeleton runs without Docker;
     # production uses Postgres, e.g. postgresql+psycopg://omni:omni@localhost:5432/omni_butler)
     database_url: str = "sqlite:///./omni_butler.db"
+    omni_data_dir: str = ""
+    omni_audit_dir: str = ""
+    omni_resource_dir: str = ""
+    omni_delivery_dir: str = ""
     # Superuser/owner URL for CREATE ROLE / Alembic / CREATE TABLE. Empty = database_url.
     # Compose sets this to omni; runtime DATABASE_URL is omni_app so RLS is not bypassed.
     database_migrate_url: str = ""

@@ -10,6 +10,7 @@ from sqlalchemy import and_, exists, func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.db import begin_immediate
 from app.core.llm import ModelTurn, ToolCallSpec
 from app.models.models import (
     DesktopDevice,
@@ -472,6 +473,7 @@ def open_cards(
     step_id: int,
     drafts: dict[str, dict] | None = None,
 ) -> tuple[str, ...]:
+    begin_immediate(db)
     preview = _job_for(db, hold)
     if preview is None:
         return _cards_already_open(db, hold, step_id)
@@ -604,6 +606,7 @@ def confirm_call(
         write_scope,
     )
 
+    begin_immediate(db)
     key = str(token or "").strip()
     now = _now()
     claim = (
@@ -694,6 +697,7 @@ def store_desktop_result(
 
 
 def lookup_desktop_write(db: Session, *, hold: Hold, tool_call_id: str) -> str:
+    begin_immediate(db)
     preview = (
         db.query(TaskRun)
         .filter(TaskRun.user_id == hold.user_id, TaskRun.generation == hold.generation)
@@ -794,6 +798,7 @@ def note_confirmed(db: Session, *, user_id: int, token: str) -> None:
     key = str(token or "").strip()
     if not key:
         return
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)
@@ -830,6 +835,7 @@ def note_confirmed(db: Session, *, user_id: int, token: str) -> None:
 
 
 def note_unknown(db: Session, *, hold: Hold, tool_call_id: str) -> Step | None:
+    begin_immediate(db)
     preview = (
         db.query(TaskRun)
         .filter(TaskRun.user_id == hold.user_id, TaskRun.generation == hold.generation)
@@ -917,6 +923,7 @@ def reconcile_parked_writes(db: Session, task_run_id: int) -> int:
     live-confirm lease, and a lease that is still in the future are left alone.
     This does not reserve, adopt, or send.
     """
+    begin_immediate(db)
     job = db.get(TaskRun, int(task_run_id))
     if (
         job is None
@@ -1029,6 +1036,7 @@ def reconcile_parked_writes(db: Session, task_run_id: int) -> int:
 
 
 def cancel_open_calls(db: Session, *, user_id: int, generation: int) -> int:
+    begin_immediate(db)
     job = (
         db.query(TaskRun)
         .filter(TaskRun.user_id == user_id, TaskRun.generation == generation, TaskRun.kind == "job")
@@ -1099,6 +1107,7 @@ def _read_still_open(step: Step, call_id: str) -> bool:
 
 
 def _lock_holder(db: Session, hold: Hold) -> TaskRun | None:
+    begin_immediate(db)
     return (
         db.query(TaskRun)
         .filter(
@@ -1115,6 +1124,7 @@ def _lock_holder(db: Session, hold: Hold) -> TaskRun | None:
 
 
 def _lock_execution(db: Session, hold: Hold) -> TaskRun | None:
+    begin_immediate(db)
     return (
         db.query(TaskRun)
         .filter(
@@ -1130,6 +1140,7 @@ def _lock_execution(db: Session, hold: Hold) -> TaskRun | None:
 
 
 def _lock_job_row(db: Session, hold: Hold) -> TaskRun | None:
+    begin_immediate(db)
     return (
         db.query(TaskRun)
         .filter(TaskRun.user_id == hold.user_id, TaskRun.generation == hold.generation)
@@ -1379,6 +1390,7 @@ def _clear_due_if_set(db, hold: Hold) -> int:
 
 
 def _leave(db, hold: Hold, *, status: str) -> int:
+    begin_immediate(db)
     result = db.execute(
         update(TaskRun)
         .where(TaskRun.user_id == hold.user_id)

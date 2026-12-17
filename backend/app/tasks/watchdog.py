@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from app.core.db import maintenance_session, set_rls_context
+from app.core.db import begin_immediate, maintenance_session, set_rls_context
 from app.models.models import TASK_RUN_STATUSES, Message, TaskRun
 from app.tasks.celery_app import celery_app
 
@@ -43,6 +43,7 @@ def load_open_ids(db) -> tuple[int, ...]:
 
 
 def notice_running(db, task_run_id: int) -> None:
+    begin_immediate(db)
     row = (
         db.query(TaskRun)
         .filter(TaskRun.id == task_run_id)
@@ -90,6 +91,7 @@ def run_sweep() -> None:
             logger.exception("watchdog load failed")
             db.rollback()
             return
+        db.rollback()
         for task_run_id in ids:
             try:
                 notice_running(db, task_run_id)
@@ -99,14 +101,18 @@ def run_sweep() -> None:
         for task_run_id in ids:
             row = db.get(TaskRun, int(task_run_id))
             if row is None or row.kind != "job":
+                db.rollback()
                 continue
+            status = row.status
+            continuation_due = bool(row.continuation_due)
+            db.rollback()
             try:
                 from app.services.loop_round import reconcile_parked_writes
                 from app.services.resume import dispatch_task
 
-                if row.status == "waiting_person" and not row.continuation_due:
+                if status == "waiting_person" and not continuation_due:
                     reconcile_parked_writes(db, int(task_run_id))
-                if row.status == "waiting_resource":
+                if status == "waiting_resource":
                     from app.services.desktop_work import repair_desktop_work
 
                     repair_desktop_work(db, int(task_run_id))
