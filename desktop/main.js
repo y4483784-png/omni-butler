@@ -10,6 +10,7 @@ const {
   signRecreate,
   updateLlm,
   rotateAdminPassword,
+  passwordResetCwd,
   redactText,
   backendEnvironment,
   workerEnvironment,
@@ -263,7 +264,7 @@ function ensureTray() {
           dialog,
           clipboard,
           rotate: () => rotateAdminPassword(identity, {
-            backendCwd: path.join(repoRoot, "backend"),
+            backendCwd: passwordResetCwd({ runtime: runtimeExe(), repoRoot }),
             runtime: runtimeExe(),
           }),
         }).catch(() => {});
@@ -676,7 +677,7 @@ async function boot() {
   }
   try {
     identity = loadIdentity(app.getPath("userData"), {
-      backendCwd: path.join(repoRoot, "backend"),
+      backendCwd: passwordResetCwd({ runtime: runtimeExe(), repoRoot }),
       runtime: runtimeExe(),
     });
   } catch (error) {

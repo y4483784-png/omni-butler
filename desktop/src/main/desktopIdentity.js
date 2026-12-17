@@ -183,6 +183,11 @@ function databasePath(root) {
   return path.join(root, "data", "omni_butler.db");
 }
 
+function passwordResetCwd({ runtime, repoRoot }) {
+  if (typeof runtime === "string" && runtime) return path.dirname(runtime);
+  return path.join(repoRoot, "backend");
+}
+
 function defaultApplyPassword({ python, runtime, databaseUrl, password, cwd }) {
   const command = runtime || python;
   const args = runtime ? ["reset-admin-password"] : ["-c", RESET_SCRIPT];
@@ -428,6 +433,7 @@ module.exports = {
   signRecreate,
   updateLlm,
   rotateAdminPassword,
+  passwordResetCwd,
   sqliteDatabaseUrl,
   sqliteFileUrl,
   redactText,
