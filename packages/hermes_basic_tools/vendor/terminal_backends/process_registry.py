@@ -22,7 +22,7 @@ from pathlib import Path
 _IS_WINDOWS = platform.system() == "Windows"
 from terminal_backends.hosted_scope import hosted_scope, producer_fields
 from terminal_backends.local import _append_dropped_path_entries, _find_shell, _resolve_safe_cwd, _sanitize_subprocess_env, _terminal_env, routed_terminal_base
-from hermes_cli._subprocess_compat import windows_hide_flags
+from hermes_cli._subprocess_compat import popen_detached
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -813,7 +813,6 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
             directory = output_dir()
             make_user_dir(directory, mode=0o700, parents=True, exist_ok=True)
             log = directory / f"{session.id}.log"
-        _popen_kwargs = {"creationflags": windows_hide_flags()} if _IS_WINDOWS else {}
         unit_suffix = f"{session.id}-pipe-fallback" if pty_scope_attempted else session.id
         spawn_argv = self._scope_argv(session, record_exit_command(log, safe_command) if log else safe_command,
                                       unit_suffix, "Local")
@@ -827,10 +826,23 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         # the scope attaches to the invoked process, not the spawning session.
         output = open_output_log(log) if log else subprocess.PIPE
         try:
-            proc = self._spawn_job(
-                session, spawn_argv, persist_on_release, text=True, cwd=session.cwd, env=spawn_env,
-                encoding="utf-8", errors="replace", stdout=output, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, **_popen_kwargs)
+            if _IS_WINDOWS:
+                proc = popen_detached(
+                    spawn_argv,
+                    text=True,
+                    cwd=session.cwd,
+                    env=spawn_env,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                )
+            else:
+                proc = self._spawn_job(
+                    session, spawn_argv, persist_on_release, text=True, cwd=session.cwd, env=spawn_env,
+                    encoding="utf-8", errors="replace", stdout=output, stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL)
         finally:
             if log:
                 os.close(output)

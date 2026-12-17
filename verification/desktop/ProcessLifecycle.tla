@@ -1,4 +1,7 @@
 ---- MODULE ProcessLifecycle ----
+\* A persistent non-PTY child is started with windows_detach_flags (CREATE_BREAKAWAY_FROM_JOB).
+\* stopForRestart does not pass taskkill /t.
+\* The next worker adopts it through adopt_processes, then recover_from_checkpoint.
 EXTENDS Integers
 
 CONSTANTS BreakLog, BreakStdin, BreakReuse
