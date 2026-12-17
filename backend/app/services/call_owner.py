@@ -10,6 +10,7 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.db import begin_immediate
 from app.models.models import (
     Message,
     TaskDelivery,
@@ -223,6 +224,7 @@ def _write_unknown_message(db: Session, job: TaskRun) -> None:
 def _publish_visible(db: Session, job: TaskRun, sentences: list[str]) -> None:
     from app.services.resume import publish_event
 
+    begin_immediate(db)
     db.flush()
     publish_event(
         db,
@@ -325,6 +327,7 @@ def acknowledge(
     call_id: str | None,
     submitted_control: bool,
 ) -> bool:
+    begin_immediate(db)
     job = (
         db.query(TaskRun)
         .filter(TaskRun.user_id == int(user_id), TaskRun.generation == int(generation), TaskRun.kind == "job")
@@ -403,6 +406,7 @@ def mark_legacy_unresolved(db: Session, *, dry_run: bool) -> dict:
     if dry_run:
         db.rollback()
         return report
+    begin_immediate(db)
     stamp = _now()
     jobs_by_id = {int(job.id): job for job in jobs}
     sentences: dict[int, list[str]] = {}

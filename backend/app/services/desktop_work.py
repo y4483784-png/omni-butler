@@ -7,7 +7,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.agents.harness.desktop_channel import PackageProof
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.models.models import DesktopWorkItem, TaskRun, TaskStep, ToolCall
 from app.services.local_action import LocalClosed, _live_label, _require_proof, bound_tool_result
 from app.services.loop_round import (
@@ -59,6 +59,7 @@ def _presented(db: Session, user_id: int, proof: PackageProof, device_id: int) -
 
 
 def _item_for_call(db: Session, tool_call_pk: int) -> DesktopWorkItem | None:
+    begin_immediate(db)
     return (
         db.query(DesktopWorkItem)
         .filter(DesktopWorkItem.tool_call_pk == int(tool_call_pk))
@@ -72,6 +73,7 @@ def _closed(status: int, detail: str) -> LocalClosed:
 
 
 def park_readonly(db: Session, hold: Hold, row: ToolCall, arguments: dict) -> str:
+    begin_immediate(db)
     step_row = db.get(TaskStep, row.task_step_id)
     if step_row is None:
         db.rollback()
@@ -163,6 +165,7 @@ def leave_for_desktop(db: Session, hold: Hold) -> str:
 
 
 def claim_work(db: Session, *, user_id: int, proof: PackageProof, device_id: int) -> dict:
+    begin_immediate(db)
     label = _presented(db, user_id, proof, device_id)
     item = (
         db.query(DesktopWorkItem)
@@ -204,6 +207,7 @@ def reconcile_work(
     inflight_ids: list[str],
     pending_ids: list[str],
 ) -> dict:
+    begin_immediate(db)
     _presented(db, user_id, proof, device_id)
     keep = {str(item) for item in inflight_ids} | {str(item) for item in pending_ids}
     rows = (
@@ -267,6 +271,7 @@ def finish_work(
     request_id: str,
     tool_result: str | None,
 ) -> dict:
+    begin_immediate(db)
     _presented(db, user_id, proof, device_id)
     marker = str(request_id or "").strip()
     item = (
@@ -311,6 +316,7 @@ def finish_work(
 
 
 def lock_task_work(db: Session, task_run_id: int) -> list[DesktopWorkItem]:
+    begin_immediate(db)
     return (
         db.query(DesktopWorkItem)
         .filter(DesktopWorkItem.task_run_id == int(task_run_id))
@@ -344,6 +350,7 @@ def _stale(stamp: datetime | None, moment: datetime) -> bool:
 def repair_desktop_work(db: Session, task_run_id: int, *, now: datetime | None = None) -> int:
     from app.services.desktop_devices import list_devices
 
+    begin_immediate(db)
     job = db.get(TaskRun, int(task_run_id))
     if job is None or job.kind != "job" or job.status != "waiting_resource":
         db.rollback()

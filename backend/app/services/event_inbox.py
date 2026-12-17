@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.models.models import (
     EVENT_RECEIPT_ROUTES,
     EVENT_RECEIPT_STATES,
@@ -105,6 +105,7 @@ def submit_event(
     delivery = _delivery(delivery_id)
     text = _body(body)
     decision = _decision(model_decision)
+    begin_immediate(db)
     try:
         existing = _existing(db, user_id, source_name, delivery)
         if existing is not None:
@@ -179,6 +180,7 @@ def note_external_success(
         raise EventRejected(409, "没有对方接受的写入编号")
     source_name = _source(source)
     delivery = _delivery(delivery_id)
+    begin_immediate(db)
     try:
         receipt = _existing(db, user_id, source_name, delivery)
         if receipt is None:
@@ -293,6 +295,7 @@ def _while_waiting(
     action: str,
     card: dict | None,
 ) -> EventReceipt:
+    begin_immediate(db)
     lock_open_claims(db, user_id)
     locked = (
         db.query(TaskRun)
@@ -546,6 +549,7 @@ def _existing(db: Session, user_id: int, source: str, delivery_id: str) -> Event
 
 
 def _open_claims(db: Session, user_id: int, session_id: int) -> list[ScheduleConfirmClaim]:
+    begin_immediate(db)
     return (
         db.query(ScheduleConfirmClaim)
         .filter(
@@ -579,6 +583,7 @@ def _written_claim(
     key = str(token or "").strip()
     if not key:
         return None
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)

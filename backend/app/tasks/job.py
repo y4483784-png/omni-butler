@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy import update
 
 from app.core.config import settings
-from app.core.db import SessionLocal, maintenance_session, set_rls_context
+from app.core.db import SessionLocal, begin_immediate, maintenance_session, set_rls_context
 from app.core.generation_stop import bind, is_stopped, reset
 from app.models.models import Message, TaskRun, TaskStep, ToolCall
 from app.services import task_run
@@ -62,6 +62,7 @@ def commit_job_output(
     )
     if not due:
         return message_id, previous_commit_at
+    begin_immediate(db)
     held = db.execute(
         update(TaskRun)
         .where(TaskRun.user_id == int(user_id))
@@ -176,6 +177,7 @@ def run_job(
             db.rollback()
             return
         worker = uuid4().hex
+        begin_immediate(db)
         taken = adopt(
             db,
             task_run_id=int(task_run_id),
@@ -382,6 +384,7 @@ def _complete_saved_answer(db, hold) -> None:
 
     from app.services.loop_round import _leave
 
+    begin_immediate(db)
     matched = db.execute(
         update(TaskRun)
         .where(TaskRun.user_id == hold.user_id)
@@ -636,6 +639,7 @@ def _lookup_armed(db, hold, row: ToolCall) -> str:
 def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: "_HoldPulse") -> str:
     from app.services.loop_round import TERMINAL, CallState, Phase, begin_read, claim_call, observe_ready, open_cards, save_read_result
 
+    begin_immediate(db)
     step = (
         db.query(TaskStep)
         .filter(TaskStep.task_run_id == job.id, TaskStep.seq == seq)

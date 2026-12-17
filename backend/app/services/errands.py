@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.agents.harness.effects import decide_replay
 from app.core.config import settings
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.models.models import ErrandRecord, MerchantConnector, Message, ScheduleConfirmClaim
 from app.services.calendar import draft_expires_at
 from app.services.errand_order import ErrandOrder, Secret
@@ -82,6 +82,7 @@ class ErrandOffer:
 
 
 def propose_errand(db: Session, *, user_id: int, session_id: int, raw: dict) -> ErrandOffer:
+    begin_immediate(db)
     set_rls_context(db, user_id)
     _require_session(db, user_id, session_id)
     order = ErrandOrder.parse(raw)
@@ -129,6 +130,7 @@ def propose_errand(db: Session, *, user_id: int, session_id: int, raw: dict) -> 
 
 
 def commit_errand(db: Session, *, user_id: int, token: object, raw: dict) -> dict:
+    begin_immediate(db)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
         try:

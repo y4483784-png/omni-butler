@@ -12,7 +12,7 @@ from sqlalchemy import and_, exists, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.db import SessionLocal, set_rls_context
+from app.core.db import SessionLocal, begin_immediate, set_rls_context
 from app.models.models import TASK_RUN_STATUSES, Message, ScheduleConfirmClaim, Session as ChatSession, TaskRun
 from app.services import task_run
 from app.services.calendar import draft_expires_at
@@ -271,6 +271,7 @@ def lock_open_claims(
                 ]
             )
         )
+    begin_immediate(db)
     query.order_by(ScheduleConfirmClaim.token.asc()).with_for_update().all()
 
 
@@ -289,6 +290,7 @@ def renew_live_confirm(token: str) -> bool:
         return False
     db = MaintenanceSessionLocal()
     try:
+        begin_immediate(db)
         claim = (
             db.query(ScheduleConfirmClaim)
             .filter(ScheduleConfirmClaim.token == key)
@@ -345,6 +347,7 @@ def issue_schedule_claim(
     task_run_ids: list[int],
     expires_at: datetime | None,
 ) -> tuple[str, datetime | None]:
+    begin_immediate(db)
     action = canonical_action(action)
     parts = write_parts(action, raw)
     fingerprint = write_fingerprint(parts)
@@ -389,6 +392,7 @@ def bind_claim(
     task_run_ids: list[int],
     expires_at: datetime | None,
 ) -> tuple[str, datetime | None]:
+    begin_immediate(db)
     action_name = canonical_action(action)
     parts = write_parts(action_name, raw)
     fingerprint = write_fingerprint(parts)
@@ -418,6 +422,7 @@ def continue_from_card(
     action: str,
     raw: dict,
 ) -> tuple[str, datetime | None]:
+    begin_immediate(db)
     action_name = canonical_action(action)
     message = _source_message(db, user_id, session_id, message_id)
     if message is None:
@@ -546,6 +551,7 @@ def consume_schedule_claim(
 ) -> None:
     if token is None or str(token).strip() == "":
         raise ScheduleConfirmClosed("missing")
+    begin_immediate(db)
     action = canonical_action(action)
     parts = write_parts(action, raw)
     fingerprint = write_fingerprint(parts)
@@ -633,6 +639,7 @@ def arm_remote_claim(
     marker = str(request_id or "").strip()
     if not key or not marker:
         return False
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)
@@ -735,6 +742,7 @@ def reopen_known_rejection(db: Session, token: str) -> None:
 
 def finish_confirm(db: Session, token: str | None, *, commit: bool = True) -> None:
     """Mark a successful write. Repeating this leaves the claim written."""
+    begin_immediate(db)
     claim = _claim_for_update(db, token)
     if claim is None or claim.status not in {"unknown", "written"}:
         return
@@ -749,6 +757,7 @@ def _claim_for_update(db: Session, token: str | None) -> ScheduleConfirmClaim | 
     key = str(token or "").strip()
     if not key:
         return None
+    begin_immediate(db)
     return (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)
@@ -759,6 +768,7 @@ def _claim_for_update(db: Session, token: str | None) -> ScheduleConfirmClaim | 
 
 def release_schedule_claim(db: Session, user_id: int, token: str) -> None:
     key = str(token).strip()
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)
@@ -800,6 +810,7 @@ def cancel_open_schedule_claims(
     *,
     keep_task_run_ids: set[int] | None = None,
 ) -> int:
+    begin_immediate(db)
     keep = set(keep_task_run_ids or ())
     rows = (
         db.query(ScheduleConfirmClaim)
@@ -825,6 +836,7 @@ def phase_for_stored_card(db: Session, card: dict | None) -> dict | None:
     token = card.get("confirm_token")
     if not token:
         return card
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == str(token))
@@ -867,6 +879,7 @@ def _reissue_linked(
     action: str,
     raw: dict,
 ) -> tuple[str, datetime | None]:
+    begin_immediate(db)
     token = str(card.get("confirm_token") or "").strip()
     if not token:
         raise ScheduleConfirmClosed("source")
@@ -1017,6 +1030,7 @@ def _bind_open_claim(
     expires_at: datetime | None,
     payload_json: str = "",
 ) -> tuple[str, datetime | None]:
+    begin_immediate(db)
     unknown = (
         db.query(ScheduleConfirmClaim)
         .filter(
@@ -1102,6 +1116,7 @@ def _owned_live_ids(db: Session, user_id: int, task_run_ids: list[int]) -> list[
 def _locked_runs(db: Session, user_id: int, task_run_ids: list[int]) -> list[TaskRun]:
     if not task_run_ids:
         return []
+    begin_immediate(db)
     return (
         db.query(TaskRun)
         .filter(TaskRun.user_id == user_id, TaskRun.id.in_(task_run_ids))

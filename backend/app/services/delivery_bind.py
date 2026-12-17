@@ -9,6 +9,7 @@ and checks it against the row.
 from __future__ import annotations
 
 import os
+import tempfile
 import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -89,7 +90,15 @@ def reset_delivery() -> None:
 
 
 def _root() -> Path:
-    path = Path(os.environ.get("OMNI_DELIVERY_DIR", "/tmp/omni-deliveries"))
+    delivery = os.environ.get("OMNI_DELIVERY_DIR", "").strip() or (settings.omni_delivery_dir or "").strip()
+    if delivery:
+        path = Path(delivery)
+    else:
+        data = os.environ.get("OMNI_DATA_DIR", "").strip() or (settings.omni_data_dir or "").strip()
+        if data:
+            path = Path(data) / "deliveries"
+        else:
+            path = Path(tempfile.gettempdir()) / "omni-deliveries"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

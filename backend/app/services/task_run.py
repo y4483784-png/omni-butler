@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
-from app.core.db import SessionLocal, set_rls_context
+from app.core.db import SessionLocal, begin_immediate, set_rls_context
 from app.models.models import TASK_RUN_STATUSES, Session as ChatSession, TaskRun
 
 logger = logging.getLogger(__name__)
@@ -264,6 +264,7 @@ def _insert_running(
     web_constraint: str = "allow",
     web_constraint_message_id: int | None = None,
 ) -> Turn:
+    begin_immediate(db)
     owned = (
         db.query(ChatSession.id)
         .filter(ChatSession.id == session_id, ChatSession.user_id == user_id)
@@ -323,6 +324,7 @@ def _insert_running(
 
 
 def insert_card_action(db, *, user_id: int, session_id: int, message_id: int) -> Turn:
+    begin_immediate(db)
     owned = (
         db.query(ChatSession.id)
         .filter(ChatSession.id == session_id, ChatSession.user_id == user_id)
@@ -402,6 +404,7 @@ def begin_turn(*, user_id: int, session_id: int) -> Turn:
         db = SessionLocal()
         try:
             set_rls_context(db, user_id)
+            begin_immediate(db)
             turn = _insert_running(db, user_id=user_id, session_id=session_id)
             db.commit()
             _purge_quietly(user_id)
@@ -421,6 +424,7 @@ def _mutate(*, user_id: int, generation: int, event: str) -> Turn:
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
+        begin_immediate(db)
         row = _load_row(db, user_id=user_id, generation=generation)
         if row is None:
             raise MissingTurn()
@@ -452,6 +456,7 @@ def stop(*, user_id: int, generation: int) -> Turn:
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
+        begin_immediate(db)
         row = _load_row(db, user_id=user_id, generation=generation)
         if row is None:
             raise MissingTurn()
@@ -521,6 +526,7 @@ def apply_intent(
 ) -> IntentApply:
     from app.models.models import ScheduleConfirmClaim
 
+    begin_immediate(db)
     preview = (
         db.query(TaskRun)
         .filter(TaskRun.user_id == user_id, TaskRun.generation == generation)
@@ -621,6 +627,7 @@ def renew_hold(
     exec_epoch: int,
     intent_version: int,
 ) -> int:
+    begin_immediate(db)
     result = db.execute(
         update(TaskRun)
         .where(TaskRun.user_id == user_id)
@@ -649,6 +656,7 @@ def release_hold(
 ) -> int:
     if status not in _LEAVE:
         return 0
+    begin_immediate(db)
     result = db.execute(
         update(TaskRun)
         .where(TaskRun.user_id == user_id)
@@ -743,6 +751,7 @@ def claim_web_execution(
 ) -> int:
     if tool not in _WEB_TOOLS:
         return 0
+    begin_immediate(db)
     matched = (
         db.query(TaskRun.id)
         .filter(TaskRun.user_id == user_id)

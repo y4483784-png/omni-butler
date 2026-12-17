@@ -16,7 +16,7 @@ from app.agents.workflow import run_agent_workflow
 from app.agents.context import build_context, invalidate_summary_if_needed, refresh_session_context
 from app.core.auth import get_current_user
 from app.core.config import settings
-from app.core.db import SessionLocal, set_rls_context
+from app.core.db import SessionLocal, begin_immediate, set_rls_context
 from app.core.deps import get_db_scoped
 from app.core.generation_stop import GenerationStopped, bind, is_stopped, reset
 from app.chat_images import ChatImage, ImageRejected, RequestBodyTooLarge, decode_chat_images
@@ -69,6 +69,13 @@ class ChatRequest(BaseModel):
 
 def _sse(data: dict) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _release_request_session(db: DbSession) -> None:
+    if db.new or db.dirty or db.deleted:
+        db.commit()
+    else:
+        db.rollback()
 
 
 def _persist_assistant_only(
@@ -270,6 +277,7 @@ def _save_assistant_turn(
     stored_reasoning = reasoning.strip() if isinstance(reasoning, str) else ""
     if not content and not stored_reasoning:
         return
+    begin_immediate(db)
     schedule_card = phase_for_stored_card(db, schedule_card)
     db.add(
         Message(
@@ -513,6 +521,7 @@ async def chat(
     try:
         rate_session = require_owned_session(db, req.session_id, uid)
     except Exception:
+        _release_request_session(db)
         return StreamingResponse(
             iter([_sse({"type": "error", "content": "会话不存在"})]),
             media_type="text/event-stream",
@@ -525,6 +534,7 @@ async def chat(
         window_seconds=settings.chat_rate_window_seconds,
     )
     if not allowed:
+        _release_request_session(db)
         return StreamingResponse(
             iter([_sse({"type": "error", "content": "请求过于频繁，请稍后再试"})]),
             status_code=429,
@@ -538,6 +548,7 @@ async def chat(
     if is_regenerate:
         reg = _apply_regenerate(db, req, user_id=uid)
         if reg is None:
+            _release_request_session(db)
             return StreamingResponse(
                 iter([_sse({"type": "error", "content": "无法重新生成：消息不存在或格式无效"})]),
                 media_type="text/event-stream",
@@ -558,6 +569,7 @@ async def chat(
         session, history, new_title, uid, _, _, pending_calendar = ctx
 
     if session is None:
+        _release_request_session(db)
         return StreamingResponse(
             iter([_sse({"type": "error", "content": "会话不存在"})]),
             media_type="text/event-stream",
@@ -581,6 +593,7 @@ async def chat(
         talk = _classify_talk(db, user_id=uid, session_id=session.id, message=user_message)
         saved_user_id = _commit_user_turn(db, session, user_message).id
 
+    _release_request_session(db)
     turn = task_run.begin_turn(user_id=uid, session_id=session.id)
     keep_job_id = None
     if not is_regenerate and talk is not None:
@@ -696,6 +709,7 @@ async def chat(
                 if new_title:
                     yield _sse({"type": "session_title", "content": new_title})
                 yield _sse({"type": "status", "phase": "planning"})
+                _release_request_session(db)
                 wf_task = asyncio.create_task(
                     _run_workflow_with_heartbeat(
                         message=user_message,
@@ -766,7 +780,7 @@ async def chat(
                     if schedule_card and isinstance(schedule_card, dict) and followup_needs_claim(schedule_card):
                         try:
                             schedule_card = publish_followup_claims(
-                                uid, session.id, schedule_card, task_run_id=turn.id
+                                uid, req.session_id, schedule_card, task_run_id=turn.id
                             )
                         except ScheduleConfirmClosed:
                             schedule_card = None
@@ -774,7 +788,7 @@ async def chat(
                     elif schedule_card:
                         try:
                             schedule_card = publish_schedule_claim(
-                                uid, session.id, schedule_card, task_run_id=turn.id
+                                uid, req.session_id, schedule_card, task_run_id=turn.id
                             )
                         except ScheduleConfirmClosed:
                             schedule_card = None
@@ -996,7 +1010,7 @@ async def chat(
                             await asyncio.to_thread(
                                 _refresh_context_isolated,
                                 uid,
-                                session.id,
+                                req.session_id,
                                 citations=wf.get("citations") if wf else None,
                                 document_ids=req.document_ids or None,
                                 analysis_summary=wf.get("analysis_summary") if wf else None,
@@ -1018,7 +1032,7 @@ async def chat(
                                 "chat_ctx session_id=%s ctx_est_tokens=%d ctx_actual_tokens=%s "
                                 "ctx_err_pct=%s ctx_level=%s ctx_compose_level=%s "
                                 "summary_status=%s",
-                                session.id,
+                                req.session_id,
                                 est,
                                 actual if actual is not None else "-",
                                 err_pct if err_pct is not None else "-",
@@ -1038,20 +1052,21 @@ async def chat(
                                 if llm_title and llm_title != new_title:
                                     replaced = await asyncio.to_thread(
                                         _replace_session_title,
-                                        session.id,
+                                        req.session_id,
                                         new_title,
                                         llm_title,
                                         uid,
                                     )
                                     if replaced:
-                                        session.title = llm_title
                                         yield _sse({"type": "session_title", "content": llm_title})
+                                        session.title = llm_title
                             except Exception:
                                 logger.exception("session title llm failed")
                     yield _sse({"type": "done"})
         finally:
             reset(stop_token)
 
+    _release_request_session(db)
     return StreamingResponse(agent_event_gen(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 

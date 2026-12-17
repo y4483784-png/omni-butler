@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.agents.harness.audit import write_audit
 from app.agents.harness.desktop_channel import PackageProof
 from app.agents.harness.surface import ServerSurface, local_tool_denial
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.models.models import (
     DesktopDevice,
     Message,
@@ -215,6 +215,7 @@ def commit_local(
     action: LocalAction,
     proof: PackageProof,
 ) -> dict:
+    begin_immediate(db)
     _require_proof(proof, action.device_id)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
@@ -323,6 +324,7 @@ def commit_package(
     row = get_row(action)
     if row is None or row.runner != "package" or legacy_desktop(action) or row.confirm == "never":
         raise LocalClosed(422, "本地动作无效")
+    begin_immediate(db)
     _require_proof(proof, device_id)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
@@ -397,6 +399,7 @@ def finish_package(
     row = get_row(action)
     if row is None or row.runner != "package" or legacy_desktop(action):
         raise LocalClosed(422, "本地动作无效")
+    begin_immediate(db)
     _require_proof(proof, device_id)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
@@ -443,6 +446,7 @@ def finish_local(
     action: LocalAction,
     proof: PackageProof,
 ) -> dict:
+    begin_immediate(db)
     _require_proof(proof, action.device_id)
     set_rls_context(db, user_id)
     if token is None or str(token).strip() == "":
@@ -491,6 +495,7 @@ def _resume_same_job(db: Session, *, user_id: int, token: str, request_id: str) 
     from app.services.resume import dispatch_task
     from app.services.task_run import LateResult, continue_job
 
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == token)

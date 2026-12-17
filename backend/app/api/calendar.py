@@ -8,7 +8,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
-from app.core.db import set_rls_context
+from app.core.db import begin_immediate, set_rls_context
 from app.core.deps import get_db_scoped
 from app.models.models import User
 from app.services.calendar_secrets import (
@@ -500,6 +500,7 @@ def _seal_schedule_write(db: Session, token: str | None) -> None:
     from app.services.loop_round import note_confirmed
     from app.services.schedule_confirm import finish_confirm
 
+    begin_immediate(db)
     key = str(token or "").strip()
     claim = (
         db.query(ScheduleConfirmClaim)
@@ -525,6 +526,7 @@ def record_create_success(db: Session, user_id: int, token: str | None, event_ro
     key = str(token or "").strip()
     if not key:
         return
+    begin_immediate(db)
     claim = (
         db.query(ScheduleConfirmClaim)
         .filter(ScheduleConfirmClaim.token == key)
@@ -597,6 +599,7 @@ def _keep_found_create(db: Session, user_id: int, body: CalendarWrite):
     from app.models.models import ScheduleConfirmClaim
 
     token = str(body.confirm_token or "").strip()
+    begin_immediate(db)
     claim = db.get(ScheduleConfirmClaim, token) if token else None
     if claim is None or claim.user_id != user_id or claim.status != "unknown":
         return None
