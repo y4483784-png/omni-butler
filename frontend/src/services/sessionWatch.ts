@@ -3,6 +3,7 @@ import { useStore } from "../store/useStore";
 import { applySessionMessages, readSessionMessages } from "./chatStream";
 
 const controllers = new Map<number, AbortController>();
+const forwardedEvents = new Set<string>();
 
 export type WatchDeps = {
   loadJobs: (sessionId: number, signal: AbortSignal) => Promise<{ cursor: number; jobs: SessionJobRow[] }>;
@@ -168,6 +169,66 @@ export function watchSession(sessionId: number, deps?: WatchDeps): () => void {
   return stop;
 }
 
+export function createDesktopNoticeWatch(deps?: WatchDeps) {
+  const io = deps ?? defaultDeps();
+  const running = new Map<number, AbortController>();
+
+  function sync(sessionIds: readonly number[]) {
+    const wanted = new Set<number>();
+    for (const id of sessionIds) {
+      if (Number.isInteger(id)) wanted.add(id);
+    }
+    for (const [id, controller] of running) {
+      if (wanted.has(id)) continue;
+      controller.abort();
+      running.delete(id);
+    }
+    for (const id of wanted) {
+      if (running.has(id)) continue;
+      const controller = new AbortController();
+      running.set(id, controller);
+      void followNotices(id, controller.signal, io);
+    }
+  }
+
+  function stop() {
+    for (const controller of running.values()) controller.abort();
+    running.clear();
+  }
+
+  return { sync, stop };
+}
+
+async function followNotices(sessionId: number, signal: AbortSignal, io: WatchDeps) {
+  let cursor = 0;
+  try {
+    const snapshot = await io.loadJobs(sessionId, signal);
+    if (signal.aborted) return;
+    cursor = snapshot.cursor;
+  } catch {
+    if (signal.aborted) return;
+  }
+  let failures = 0;
+  while (!signal.aborted) {
+    let ended: "eof" | "error" | "abort" | "gap" = "error";
+    try {
+      ended = await readEvents(sessionId, cursor, signal, io, async (seq) => {
+        cursor = Math.max(cursor, seq);
+        return true;
+      });
+    } catch {
+      if (signal.aborted) return;
+    }
+    if (ended === "abort" || signal.aborted) return;
+    failures += 1;
+    try {
+      await io.sleep(Math.min(500, 50 * 2 ** Math.min(failures - 1, 4)), signal);
+    } catch {
+      return;
+    }
+  }
+}
+
 async function readEvents(
   sessionId: number,
   after: number,
@@ -228,6 +289,15 @@ function reportDesktopEvent(
   const bridge = host && host.omniDesktop;
   const report = bridge && bridge.reportSessionEvent;
   if (typeof report !== "function") return;
+  if (typeof payload.seq === "number") {
+    const key = `${sessionId}:${payload.seq}`;
+    if (forwardedEvents.has(key)) return;
+    forwardedEvents.add(key);
+    if (forwardedEvents.size > 500) {
+      const oldest = forwardedEvents.values().next().value;
+      if (oldest !== undefined) forwardedEvents.delete(oldest);
+    }
+  }
   try {
     const pending = report({
       sessionId,

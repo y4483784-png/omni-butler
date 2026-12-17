@@ -9,6 +9,7 @@ import { BotRail } from "./components/BotRail";
 import { useStore } from "./store/useStore";
 import { fetchMe, getCapabilities, listSessions, setUnauthorizedHandler, type AuthUser } from "./api/client";
 import { abortAllChatStreams } from "./services/chatStream";
+import { createDesktopNoticeWatch } from "./services/sessionWatch";
 
 export default function App() {
   const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, sidebarCollapsed, setSessions, resetWorkspace } =
@@ -30,6 +31,21 @@ export default function App() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (user?.id == null) return;
+    if (typeof window.omniDesktop?.reportSessionEvent !== "function") return;
+    const watch = createDesktopNoticeWatch();
+    const publish = () => {
+      watch.sync(useStore.getState().sessions.map((row) => row.id));
+    };
+    publish();
+    const unsubscribe = useStore.subscribe(publish);
+    return () => {
+      unsubscribe();
+      watch.stop();
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {

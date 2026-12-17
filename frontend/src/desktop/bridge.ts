@@ -31,6 +31,7 @@ type OmniDesktopBridge = {
   setLlm?: (input: DesktopLlmInput) => Promise<unknown>;
   checkUpdate?: () => Promise<unknown>;
   restartAndUpdate?: () => Promise<unknown>;
+  openLogs?: () => Promise<unknown>;
   reportSessionEvent?: (event: {
     sessionId?: number;
     seq?: number;
