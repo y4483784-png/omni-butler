@@ -183,8 +183,10 @@ function databasePath(root) {
   return path.join(root, "data", "omni_butler.db");
 }
 
-function defaultApplyPassword({ python, databaseUrl, password, cwd }) {
-  const result = spawnSync(python, ["-c", RESET_SCRIPT], {
+function defaultApplyPassword({ python, runtime, databaseUrl, password, cwd }) {
+  const command = runtime || python;
+  const args = runtime ? ["reset-admin-password"] : ["-c", RESET_SCRIPT];
+  const result = spawnSync(command, args, {
     cwd,
     env: {
       ...process.env,
@@ -234,6 +236,7 @@ function rotateAdminPassword(identity, options = {}) {
   if (fs.existsSync(db)) {
     const applied = applyPassword({
       python,
+      runtime: options.runtime || "",
       databaseUrl: sqliteFileUrl(db),
       password: next,
       cwd: options.backendCwd || identity.root,
@@ -309,6 +312,7 @@ function loadIdentity(root, options = {}) {
     if (fs.existsSync(db)) {
       const applied = applyPassword({
         python,
+        runtime: options.runtime || "",
         databaseUrl: sqliteFileUrl(db),
         password: next,
         cwd: options.backendCwd || root,

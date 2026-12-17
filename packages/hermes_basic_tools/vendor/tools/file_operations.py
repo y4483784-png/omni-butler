@@ -746,6 +746,8 @@ class ShellFileOperations(LintMixin, SearchMixin, FileOperations):
         they fall back to ``python3`` on their own PATH (the ``python``
         fallback is handled at the call site).
         """
+        if getattr(sys, "frozen", False):
+            return f'"{sys.executable}" py'
         if self._lsp_local_only():
             return self._escape_shell_arg(sys.executable)
         return "python3"

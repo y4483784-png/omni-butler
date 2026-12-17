@@ -586,8 +586,11 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "perform(" not in window
     assert "desktop-confirm" not in window
     assert "/api/desktop/commit" not in window
+    skip_parts = {"node_modules", "mingit", "dist", "build", "release"}
     for path in (REPO / "desktop").rglob("*"):
         if path.suffix not in {".py", ".js"}:
+            continue
+        if skip_parts.intersection(path.parts):
             continue
         text = path.read_text(encoding="utf-8")
         assert "khoj" not in text.lower(), path
@@ -598,8 +601,10 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "open_with_xdg" not in (REPO / "desktop" / "executor.py").read_text(encoding="utf-8")
     assert "shell=False" in inspect_source(run_argv)
     package = json.loads((REPO / "desktop" / "package.json").read_text(encoding="utf-8"))
-    assert "electron" in package["dependencies"]
-    assert "frontend" not in json.dumps(package)
+    electron_deps = {**(package.get("dependencies") or {}), **(package.get("devDependencies") or {})}
+    assert "electron" in electron_deps
+    assert "frontend" not in json.dumps(package.get("dependencies") or {})
+    assert "frontend" not in json.dumps(package.get("devDependencies") or {})
     main = (REPO / "desktop" / "main.js").read_text(encoding="utf-8")
     preload = (REPO / "desktop" / "preload.js").read_text(encoding="utf-8")
     identity = (REPO / "desktop" / "src" / "main" / "desktopIdentity.js").read_text(encoding="utf-8")

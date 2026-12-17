@@ -262,7 +262,10 @@ function ensureTray() {
         confirmPasswordReset({
           dialog,
           clipboard,
-          rotate: () => rotateAdminPassword(identity, { backendCwd: path.join(repoRoot, "backend") }),
+          rotate: () => rotateAdminPassword(identity, {
+            backendCwd: path.join(repoRoot, "backend"),
+            runtime: runtimeExe(),
+          }),
         }).catch(() => {});
       },
       onExit() {
@@ -674,6 +677,7 @@ async function boot() {
   try {
     identity = loadIdentity(app.getPath("userData"), {
       backendCwd: path.join(repoRoot, "backend"),
+      runtime: runtimeExe(),
     });
   } catch (error) {
     failed = true;
