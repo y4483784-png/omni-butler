@@ -130,11 +130,11 @@ export function SessionSidebar({ user, onLogout }: Props) {
   const grouped = groupSessions(sessions);
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar session-sidebar">
       <div className="sidebar-head">
         <span className="brand">Omni-Butler</span>
         <button className="new-btn" onClick={onNew}>
-          ＋ 新建
+          新建对话
         </button>
       </div>
       <ul className="session-list">
