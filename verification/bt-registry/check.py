@@ -91,7 +91,7 @@ def anchors() -> None:
     require("LoopEvent.SAVE_RESULT" in stored, "the refusal does not take the result edge")
     require("open_cards" not in stored and "ScheduleConfirm" not in stored, "the refusal opens a confirm claim")
 
-    job = read("backend/app/tasks/job.py")
+    job = read("backend/app/tasks/job_body.py")
     one = between(job, "def _one_pass(", "def _stored(")
     marks = (
         "dispatch_refusal(",

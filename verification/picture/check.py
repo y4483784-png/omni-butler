@@ -78,7 +78,7 @@ def anchors() -> None:
     settle = images[images.find("def _running_task") : images.find("\ndef purge_pending")]
     require('purge_state == "staged"' in settle, "reconcile writes image state without a staged fence")
     require("row.purge_state" not in settle, "reconcile assigns a loaded image row")
-    watchdog = read("backend/app/tasks/watchdog.py")
+    watchdog = read("backend/app/tasks/watchdog_body.py")
     require("reconcile_task_images" in watchdog, "image cleanup is not on the maintenance beat")
     complete = llm[llm.find("def complete_text") : llm.find("\ndef complete_json")]
     stop_at = complete.find("if finish is FinishClass.STOP")

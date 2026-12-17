@@ -300,12 +300,26 @@ def all_tools() -> list[ToolRow]:
     return [row for row in _REGISTRY.values() if row.execute is not None]
 
 
+def disabled_tool_names() -> frozenset[str]:
+    from app.core.config import settings
+
+    hidden: set[str] = set()
+    if not settings.kb_enabled:
+        hidden.add("kb")
+    if not settings.sandbox_enabled:
+        hidden.add("sandbox")
+    return frozenset(hidden)
+
+
 def model_rows(web_constraint: str) -> list[ToolRow]:
     ensure_builtin_tools()
+    hidden = disabled_tool_names()
     rows: list[ToolRow] = []
     for name in _ORDER:
         row = _REGISTRY.get(name)
         if row is None or row.visibility != "always":
+            continue
+        if name in hidden:
             continue
         if web_constraint == "forbid" and name in _WEB:
             continue

@@ -12,6 +12,14 @@ def get_blob_store() -> BlobStore:
     if _store is not None:
         return _store
 
+    from app.core.config import settings
+
+    if (settings.storage_backend or "").strip().lower() == "local":
+        from app.storage.local import LocalBlobStore
+
+        _store = LocalBlobStore()
+        return _store
+
     try:
         import botocore  # noqa: F401
         import boto3  # noqa: F401

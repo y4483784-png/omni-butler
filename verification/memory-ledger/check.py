@@ -67,7 +67,7 @@ def anchors() -> None:
     require(guard_at != -1 and extract_at != -1 and guard_at < extract_at, "a stopped turn still calls the model")
     require("publish_schedule_claim" not in memory, "a memory write publishes a confirm card")
 
-    pulse = read("backend/app/tasks/pulse.py")
+    pulse = read("backend/app/tasks/pulse_body.py")
     push = between(pulse, "def push_pulse(", "def run_pulse(")
     require("publish_schedule_claim(" in push, "the pulse does not publish a claim")
     require(

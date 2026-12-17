@@ -69,7 +69,7 @@ def probe_kind(name: str) -> str:
 
 
 def anchors() -> None:
-    watchdog = read("backend/app/tasks/watchdog.py")
+    watchdog = read("backend/app/tasks/watchdog_body.py")
     require('"running": "leave"' in watchdog, "running is not left alone")
     require("created_at" not in watchdog, "the sweep reads created_at")
     require("last_progress_at" in watchdog, "the sweep does not read last_progress_at")

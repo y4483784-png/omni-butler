@@ -15,9 +15,19 @@ from app.models.models import Chunk, Document, User
 from app.rag.parse import SUPPORTED
 from app.rag import vector_store
 from app.storage import delete_document_blob, document_exists, get_blob_store, make_object_key
-from app.tasks.ingestion import enqueue_document_ingest
 
 router = APIRouter(prefix="/api/kb", tags=["kb"])
+
+
+def _require_kb() -> None:
+    if not settings.kb_enabled:
+        raise HTTPException(status_code=503, detail="知识库已关闭")
+
+
+def enqueue_document_ingest(db, doc):
+    from app.tasks.ingestion import enqueue_document_ingest as _enqueue
+
+    return _enqueue(db, doc)
 
 
 def _serialize(doc: Document) -> dict:
@@ -40,6 +50,7 @@ def list_documents(
     db: Session = Depends(get_db_scoped),
     current_user: User = Depends(get_current_user),
 ):
+    _require_kb()
     docs = (
         db.query(Document)
         .filter(Document.user_id == current_user.id)
@@ -55,6 +66,7 @@ async def upload_documents(
     db: Session = Depends(get_db_scoped),
     current_user: User = Depends(get_current_user),
 ):
+    _require_kb()
     if not files:
         raise HTTPException(400, "未选择文件")
     if len(files) > 5:
@@ -124,6 +136,7 @@ def delete_document(
     db: Session = Depends(get_db_scoped),
     current_user: User = Depends(get_current_user),
 ):
+    _require_kb()
     doc = require_owned_document(db, doc_id, current_user.id)
     try:
         vector_store.delete_by_document(doc_id, user_id=current_user.id)
@@ -144,6 +157,7 @@ def reingest_document(
     current_user: User = Depends(get_current_user),
 ):
     """Re-parse and re-chunk an existing upload (new OCR / chunking policies)."""
+    _require_kb()
     doc = require_owned_document(db, doc_id, current_user.id)
     if not doc.stored_path or not document_exists(doc.stored_path):
         raise HTTPException(400, "上传文件丢失，请重新上传")

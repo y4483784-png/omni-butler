@@ -49,7 +49,7 @@ def between(text: str, start: str, end: str) -> str:
 
 
 def anchors() -> None:
-    job = read("backend/app/tasks/job.py")
+    job = read("backend/app/tasks/job_body.py")
     reject = between(job, "def _reject_uninvoked(", "def _invoke(")
     legacy = reject.find('if legacy_desktop(row.name):')
     missing = reject.find('return "缺少设备，未打开。"')

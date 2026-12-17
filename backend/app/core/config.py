@@ -2,8 +2,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable
 
-from pydantic import Field
-from pydantic import AliasChoices
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -66,6 +65,20 @@ class Settings(BaseSettings):
     s3_secret_key: str = "minioadmin"
     s3_bucket: str = "omni-uploads"
     s3_region: str = "us-east-1"
+    # s3 keeps the VM MinIO path. local stores bytes under LOCAL_BLOB_DIR.
+    storage_backend: str = Field(
+        default="s3",
+        validation_alias=AliasChoices("STORAGE_BACKEND", "BLOB_STORAGE_BACKEND"),
+    )
+    local_blob_dir: str = ""
+    kb_enabled: bool = True
+    task_runner_mode: str = "celery"
+    frontend_dist_dir: str = Field(
+        default="",
+        validation_alias=AliasChoices("FRONTEND_DIST_DIR", "STATIC_FRONTEND_DIR"),
+    )
+    desktop_local_mode: bool = False
+    omni_port: int = 0
 
     # Async / cache
     redis_url: str = "redis://localhost:6379/0"
@@ -142,7 +155,10 @@ class Settings(BaseSettings):
     web_search_count: int = 5
 
     # Code sandbox (ADR-004): docker run --network=none --read-only
-    sandbox_enabled: bool = True
+    sandbox_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("SANDBOX_ENABLED", "DOCKER_SANDBOX_ENABLED"),
+    )
     sandbox_image: str = "omni-sandbox"
     sandbox_timeout_sec: int = 30
     sandbox_memory: str = "256m"
@@ -192,6 +208,27 @@ class Settings(BaseSettings):
 
     # CORS
     cors_origins: str = "http://localhost:5173"
+
+    @field_validator("storage_backend", "task_runner_mode", mode="before")
+    @classmethod
+    def _normalize_mode(cls, value: object) -> object:
+        if value is None:
+            return value
+        return str(value).strip().lower()
+
+    @field_validator("storage_backend")
+    @classmethod
+    def _storage_backend(cls, value: str) -> str:
+        if value not in {"s3", "local"}:
+            raise ValueError("storage_backend must be s3 or local")
+        return value
+
+    @field_validator("task_runner_mode")
+    @classmethod
+    def _task_runner_mode(cls, value: str) -> str:
+        if value not in {"celery", "inprocess"}:
+            raise ValueError("task_runner_mode must be celery or inprocess")
+        return value
 
 
 settings = Settings()

@@ -52,7 +52,7 @@ def anchors() -> None:
     require('"desktop.run"' not in order, "desktop.run is still in the tool table")
     require(order.find('"read_file"') < order.find('"search_files"'), "the read tools lost their order")
 
-    job = read("backend/app/tasks/job.py")
+    job = read("backend/app/tasks/job_body.py")
     one = between(job, "def _one_pass(", "def _stored(")
     require(one.find("return park_readonly(") < one.find("begin_read("), "a package read reaches begin_read")
     reject = between(job, "def _reject_uninvoked(", "def _invoke(")

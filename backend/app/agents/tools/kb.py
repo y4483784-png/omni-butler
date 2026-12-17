@@ -8,6 +8,16 @@ from app.rag.retrieval import build_search_query, retrieve
 
 
 def execute_kb(ctx: ToolContext, _args: dict) -> ToolResult:
+    from app.core.config import settings
+
+    if not settings.kb_enabled:
+        return ToolResult(
+            ok=False,
+            evidence=[],
+            thinking_steps=["知识库已关闭"],
+            direct_answer="知识库已关闭",
+            risk="low",
+        )
     steps = [f"第 {ctx.iteration} 轮：检索知识库"]
     hits = retrieve(
         ctx.db,
