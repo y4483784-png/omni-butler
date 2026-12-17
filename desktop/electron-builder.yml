@@ -1,0 +1,56 @@
+# Adapted from Goose ui/desktop/electron-builder.nsis.yml @ dd17bf2021f3fb3b326c471593c352e1b0d62bbd (Apache-2.0)
+# and OpenMausBot electron-builder.yml @ 0674580efe916bd6853dcaa52ec452f4b052f10b (Apache-2.0).
+# See desktop/THIRD_PARTY_NOTICES.md.
+
+appId: com.omnibutler.desktop
+productName: Omni-Butler
+copyright: Omni-Butler
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - main.js
+  - preload.js
+  - actions.js
+  - src/**/*
+  - package.json
+  - THIRD_PARTY_NOTICES.md
+
+asar: true
+
+extraResources:
+  - from: ../frontend/dist
+    to: frontend
+  - from: dist/omni-runtime
+    to: runtime
+  - from: resources/mingit
+    to: mingit
+  - from: resources/tray
+    to: tray
+
+publish:
+  - provider: github
+    owner: y4483784-png
+    repo: omni-butler
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: resources/icon.ico
+  artifactName: Omni-Butler-${version}-win-x64-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  packElevateHelper: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  deleteAppDataOnUninstall: false
+  include: installer.nsh
+  artifactName: Omni-Butler-${version}-win-x64-setup.${ext}
