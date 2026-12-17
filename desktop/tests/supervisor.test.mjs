@@ -370,6 +370,10 @@ test("the shell source keeps the confirm path and drops enrollment", () => {
   assert.match(main, /desktop\.tool_worker/);
   assert.match(main, /stdin\.write/);
   assert.equal(main.includes("os.kill"), false);
+  assert.match(main, /width: 1280/);
+  assert.match(main, /height: 820/);
+  assert.match(main, /minWidth: 860/);
+  assert.match(main, /minHeight: 580/);
   assert.equal(main.includes("taskkill"), false);
   assert.equal(main.includes("5173"), false);
   assert.equal(main.includes("8001"), false);

@@ -149,8 +149,10 @@ function openMain(origin) {
     return;
   }
   mainWindow = new BrowserWindow({
-    width: 1100,
-    height: 800,
+    width: 1280,
+    height: 820,
+    minWidth: 860,
+    minHeight: 580,
     show: false,
     backgroundColor: "#FCFCFC",
     webPreferences: {

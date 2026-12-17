@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 from desktop import path_guard
+from desktop.parent_watch import start_parent_watch
 from desktop.file_state_disk import load as load_file_state
 from desktop.file_state_disk import save as save_file_state
 from desktop.result_outbox import ack, begin_inflight, recover, store_pending
@@ -632,6 +633,7 @@ def local_pickup_loop(transport, directory: Path, stop: threading.Event, reply, 
 
 def main() -> None:
     configure_stdio()
+    start_parent_watch()
     adopt_processes()
     reply = sys.stdout
     sys.stdout = sys.stderr
