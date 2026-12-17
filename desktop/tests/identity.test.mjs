@@ -12,11 +12,14 @@ import {
   backendEnvironment,
   loadIdentity,
   redactText,
+  rotateAdminPassword,
   signRecreate,
   sqliteDatabaseUrl,
   sqliteFileUrl,
+  updateLlm,
   workerEnvironment,
 } from "../src/main/desktopIdentity.js";
+import { publicDesktopSettings } from "../src/main/settingsStore.js";
 
 function tempRoot() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "omni-identity-"));
@@ -146,4 +149,50 @@ test("an existing database password is replaced by the flag path", () => {
     { encoding: "utf8" },
   );
   assert.equal(checked.status, 0, checked.stderr);
+});
+
+test("llm settings stay in the secrets file and out of the page view", () => {
+  const root = tempRoot();
+  const identity = loadIdentity(root, { applyPassword() { return { ok: true }; } });
+  const secret = "sk-settings-only-value";
+  const saved = updateLlm(identity, { baseUrl: " https://llm.example/v1 ", apiKey: secret });
+  assert.equal(saved.llmBaseUrl, "https://llm.example/v1");
+  assert.equal(saved.apiKeySet, true);
+  assert.equal(JSON.stringify(saved).includes(secret), false);
+  const kept = updateLlm(identity, { baseUrl: "https://llm.example/v1", apiKey: "" });
+  assert.equal(kept.apiKeySet, true);
+  const file = fs.readFileSync(path.join(root, "runtime-secrets.json"), "utf8");
+  assert.equal(file.includes(secret), true);
+  const view = publicDesktopSettings({
+    stored: { openAtLogin: false, notifications: true },
+    secrets: identity.secrets,
+    version: "0.1.0",
+  });
+  assert.equal(JSON.stringify(view).includes(secret), false);
+  const env = backendEnvironment(identity, { port: 9, parentPid: 1 });
+  assert.equal(env.LLM_BASE_URL, "https://llm.example/v1");
+  assert.equal(env.LLM_API_KEY, secret);
+});
+
+test("tray password reset rotates the stored password and keeps the old one when apply fails", () => {
+  const root = tempRoot();
+  const identity = loadIdentity(root, { applyPassword() { return { ok: true }; } });
+  fs.writeFileSync(path.join(root, "data", "omni_butler.db"), "");
+  const original = identity.secrets.ADMIN_PASSWORD;
+  assert.throws(
+    () => rotateAdminPassword(identity, { applyPassword() { return { ok: false }; } }),
+    /admin password reset failed/,
+  );
+  assert.equal(identity.secrets.ADMIN_PASSWORD, original);
+  const seen = [];
+  const next = rotateAdminPassword(identity, {
+    applyPassword(input) {
+      seen.push(input.password);
+      return { ok: true };
+    },
+  });
+  assert.equal(seen[0], next);
+  assert.notEqual(next, original);
+  assert.equal(identity.secrets.ADMIN_PASSWORD, next);
+  assert.match(next, /^[A-Za-z0-9_-]{20}$/);
 });

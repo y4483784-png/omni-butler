@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ipcMain, session } = require("electron");
+const { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, session, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -6,7 +6,10 @@ const { StringDecoder } = require("string_decoder");
 const { WORKER_CONFIRM_ACTIONS } = require("./actions");
 const {
   loadIdentity,
+  signAction,
   signRecreate,
+  updateLlm,
+  rotateAdminPassword,
   redactText,
   backendEnvironment,
   workerEnvironment,
@@ -22,11 +25,32 @@ const {
 const { bundledGitBash, createWorkerSupervisor } = require("./src/main/workerSupervisor");
 const { activateExistingWindow, createSingleInstance } = require("./src/main/singleInstance");
 const { createStartWindow, renderStartState, startPage } = require("./src/main/startWindow");
+const { createSettingsStore, publicDesktopSettings } = require("./src/main/settingsStore");
+const { setLoginItem } = require("./src/main/loginItem");
+const {
+  APP_USER_MODEL_ID,
+  SETTINGS_URL,
+  classifyNotice,
+  createNotifications,
+  readWindowsNotificationsOff,
+} = require("./src/main/notifications");
+const {
+  TRAY_HINT,
+  activationForSecondLaunch,
+  confirmPasswordReset,
+  createTray,
+  handleMainClose,
+  hideToTray,
+  initialWindows,
+  quitRunningChildren,
+  trayIconPath,
+} = require("./src/main/trayManager");
 
 const repoRoot = path.join(__dirname, "..");
 const TOOL_WORKER_MODULE = "desktop.tool_worker";
 
 app.setName("Omni-Butler");
+if (typeof app.setAppUserModelId === "function") app.setAppUserModelId(APP_USER_MODEL_ID);
 
 let identity = null;
 let backend = null;
@@ -40,9 +64,16 @@ let failed = false;
 let failureMessage = "";
 let dismissedSlow = false;
 let background = false;
-let quitting = false;
+let revealWhenReady = false;
+let leaving = false;
+let stopping = false;
 let booting = false;
 let ticking = false;
+let settingsStore = null;
+let tray = null;
+let notifications = null;
+let windowsToastOff = null;
+const seenSessionEvents = new Set();
 
 function spawnChild(command, args, options = {}) {
   return spawn(command, args, {
@@ -116,10 +147,11 @@ function publishStart() {
   startWindow.webContents.send("start-state", state);
 }
 
-function showStart() {
-  if (background || startWindow) return;
+function showStart(force) {
+  if ((background && force !== true) || startWindow) return;
   startShown = false;
   startWindow = createStartWindow();
+  watchSessionEnd(startWindow);
   const fallback = setTimeout(() => {
     revealStart();
   }, 2000);
@@ -139,13 +171,116 @@ function revealStart() {
   startWindow.show();
 }
 
-function openMain(origin) {
-  if (background) return;
+function preferences() {
+  if (!settingsStore) {
+    settingsStore = createSettingsStore(path.join(app.getPath("userData"), "settings.json"));
+  }
+  return settingsStore;
+}
+
+function desktopView() {
+  return publicDesktopSettings({
+    stored: preferences().read(),
+    secrets: identity ? identity.secrets : {},
+    version: typeof app.getVersion === "function" ? app.getVersion() : "",
+  });
+}
+
+function notifier() {
+  if (!notifications) {
+    notifications = createNotifications({
+      Notification,
+      platform: process.platform,
+      windowsOff: () => windowsToastOff,
+      openSettings() {
+        shell.openExternal(SETTINGS_URL);
+      },
+    });
+  }
+  return notifications;
+}
+
+function shouldReveal(reveal) {
+  return reveal === true || revealWhenReady || !background;
+}
+
+function noteTrayHint() {
+  const stored = preferences().read();
+  if (stored.trayHintShown || stored.notifications === false) return;
+  const shown = notifier().show(TRAY_HINT, {
+    enabled: true,
+    inTray: true,
+    focused: () => false,
+    open() {
+      if (mainWindow && !mainWindow.isDestroyed()) activateExistingWindow([mainWindow]);
+    },
+  });
+  if (shown) preferences().write({ trayHintShown: true });
+}
+
+function requestQuit() {
+  leaving = true;
+  app.quit();
+}
+
+function watchSessionEnd(win) {
+  win.on("session-end", () => requestQuit());
+  win.on("query-session-end", () => requestQuit());
+}
+
+function ensureTray() {
+  if (tray) return;
+  try {
+    tray = createTray({
+      iconPath: trayIconPath({
+        packaged: app.isPackaged === true,
+        resourcesPath: process.resourcesPath,
+        desktopRoot: __dirname,
+      }),
+      onOpen() {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          activateExistingWindow([mainWindow]);
+          return;
+        }
+        if (backend && backend.phase() === "ready") {
+          revealWhenReady = true;
+          openMain(`http://127.0.0.1:${backend.port()}`, true);
+          return;
+        }
+        showStart(true);
+      },
+      onCheckUpdate() {
+        dialog.showMessageBox({
+          type: "info",
+          buttons: ["关闭"],
+          title: "检查更新",
+          message: "无法检查更新",
+        });
+      },
+      onResetPassword() {
+        if (!identity) return;
+        confirmPasswordReset({
+          dialog,
+          clipboard,
+          rotate: () => rotateAdminPassword(identity, { backendCwd: path.join(repoRoot, "backend") }),
+        }).catch(() => {});
+      },
+      onExit() {
+        requestQuit();
+      },
+    });
+  } catch {
+    tray = null;
+  }
+}
+
+function openMain(origin, reveal) {
+  const show = shouldReveal(reveal);
   if (mainWindow && !mainWindow.isDestroyed()) {
     const current = mainWindow.webContents.getURL();
     if (!current.startsWith(origin)) mainWindow.loadURL(origin);
-    activateExistingWindow([mainWindow]);
-    if (startWindow && !startWindow.isDestroyed()) startWindow.close();
+    if (show) activateExistingWindow([mainWindow]);
+    if (show && startWindow && !startWindow.isDestroyed()) startWindow.close();
     return;
   }
   mainWindow = new BrowserWindow({
@@ -161,14 +296,28 @@ function openMain(origin) {
       preload: path.join(__dirname, "preload.js"),
     },
   });
-  mainWindow.once("ready-to-show", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    mainWindow.show();
-    mainWindow.focus();
-    if (startWindow && !startWindow.isDestroyed()) startWindow.close();
+  mainWindow.on("close", (event) => {
+    const result = handleMainClose({
+      event,
+      leaving,
+      win: mainWindow,
+      platform: process.platform,
+    });
+    if (result.hidden) noteTrayHint();
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
+  });
+  watchSessionEnd(mainWindow);
+  if (!show) hideToTray(mainWindow, process.platform);
+  mainWindow.once("ready-to-show", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (shouldReveal(reveal)) {
+      activateExistingWindow([mainWindow]);
+      if (startWindow && !startWindow.isDestroyed()) startWindow.close();
+      return;
+    }
+    hideToTray(mainWindow, process.platform);
   });
   mainWindow.loadURL(origin);
 }
@@ -365,7 +514,7 @@ ipcMain.on("start-open-logs", () => {
 });
 
 ipcMain.on("start-quit", () => {
-  app.quit();
+  requestQuit();
 });
 
 ipcMain.on("start-retry", () => {
@@ -383,17 +532,128 @@ ipcMain.on("start-retry", () => {
   boot();
 });
 
+ipcMain.handle("desktop-open-logs", () => {
+  openLogs();
+  return { ok: true };
+});
+
+ipcMain.handle("desktop-settings-get", () => desktopView());
+
+ipcMain.handle("desktop-settings-login", (_event, openAtLogin) => {
+  setLoginItem({
+    app,
+    store: preferences(),
+    packaged: app.isPackaged === true,
+    openAtLogin: openAtLogin === true,
+  });
+  return desktopView();
+});
+
+ipcMain.handle("desktop-settings-notifications", (_event, enabled) => {
+  preferences().write({ notifications: enabled === true });
+  return desktopView();
+});
+
+ipcMain.handle("desktop-settings-llm", async (_event, input) => {
+  if (!identity) throw new Error("无法保存模型连接");
+  const previous = { ...identity.secrets };
+  const baseUrl = input && typeof input.baseUrl === "string" ? input.baseUrl : "";
+  const apiKey = input && typeof input.apiKey === "string" ? input.apiKey : "";
+  updateLlm(identity, { baseUrl, apiKey });
+  if (backend && backend.phase() === "ready") {
+    try {
+      const origin = `http://127.0.0.1:${backend.port()}`;
+      const stamp = String(Math.floor(Date.now() / 1000));
+      const cookies = await session.defaultSession.cookies.get({ url: origin, name: "omni_session" });
+      const cookie = cookies[0] && cookies[0].value ? cookies[0].value : "";
+      if (!cookie) throw new Error("无法保存模型连接");
+      const response = await fetch(`${origin}/api/desktop/local/llm`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Omni-Desktop-Action": "llm",
+          "X-Omni-Desktop-Timestamp": stamp,
+          "X-Omni-Desktop-Signature": signAction(identity.deviceSecret, stamp, "llm"),
+          Cookie: `omni_session=${cookie}`,
+        },
+        body: JSON.stringify({
+          baseUrl: identity.secrets.LLM_BASE_URL,
+          apiKey: identity.secrets.LLM_API_KEY,
+        }),
+      });
+      if (!response.ok) throw new Error("无法保存模型连接");
+      await response.json();
+    } catch {
+      updateLlm(identity, {
+        baseUrl: typeof previous.LLM_BASE_URL === "string" ? previous.LLM_BASE_URL : "",
+        apiKey: typeof previous.LLM_API_KEY === "string" ? previous.LLM_API_KEY : "",
+        keepKey: false,
+      });
+      throw new Error("无法保存模型连接");
+    }
+  }
+  return desktopView();
+});
+
+ipcMain.handle("desktop-session-event", (_event, payload) => {
+  const notice = classifyNotice(payload);
+  if (!notice) return { shown: false };
+  const seq = payload && Number.isInteger(payload.seq) ? payload.seq : null;
+  if (seq != null && notice.sessionId != null) {
+    const key = `${notice.sessionId}:${seq}`;
+    if (seenSessionEvents.has(key)) return { shown: false };
+    seenSessionEvents.add(key);
+    if (seenSessionEvents.size > 500) {
+      const oldest = seenSessionEvents.values().next().value;
+      seenSessionEvents.delete(oldest);
+    }
+  }
+  const win = mainWindow;
+  const hidden = !win || win.isDestroyed() || win.isVisible() === false;
+  const shown = notifier().show(notice, {
+    enabled: preferences().read().notifications !== false,
+    inTray: hidden,
+    focused: () => Boolean(win && !win.isDestroyed() && !hidden && win.isFocused() === true),
+    open() {
+      if (win && !win.isDestroyed()) {
+        activateExistingWindow([win]);
+        if (Number.isInteger(notice.sessionId)) win.webContents.send("desktop-focus-session", notice.sessionId);
+      }
+    },
+  });
+  return { shown };
+});
+
 const instance = createSingleInstance(app);
 if (!instance.acquire()) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (activateExistingWindow([mainWindow, startWindow])) return;
-    if (backend && backend.phase() === "ready") openMain(`http://127.0.0.1:${backend.port()}`);
-    else showStart();
+    const decision = activationForSecondLaunch({
+      windows: [mainWindow, startWindow],
+      launchedHidden: background,
+      ready: Boolean(backend && backend.phase() === "ready"),
+    });
+    if (decision.action === "focus") return;
+    if (decision.action === "open-main") {
+      revealWhenReady = true;
+      openMain(`http://127.0.0.1:${backend.port()}`, true);
+      return;
+    }
+    if (decision.action === "show-start") {
+      showStart();
+      return;
+    }
+    revealWhenReady = true;
   });
 
-  app.whenReady().then(boot).catch((error) => {
+  app.whenReady().then(() => {
+    readWindowsNotificationsOff().then((off) => {
+      windowsToastOff = off;
+    });
+    ensureTray();
+    return boot();
+  }).catch((error) => {
     failed = true;
     failureMessage = redact(error && error.message ? error.message : "启动失败");
     publishStart();
@@ -403,7 +663,7 @@ if (!instance.acquire()) {
 async function boot() {
   if (booting) return;
   booting = true;
-  background = process.argv.includes("--background");
+  background = initialWindows(process.argv).background;
   bootStarted = Date.now();
   if (!background) showStart();
   if (!ticking) {
@@ -437,7 +697,7 @@ async function boot() {
         failed = false;
         publishStart();
         worker.start().catch(() => {});
-        if (!background) openMain(`http://127.0.0.1:${backend.port()}`);
+        openMain(`http://127.0.0.1:${backend.port()}`, false);
         return;
       }
       if (next === "failed") {
@@ -446,6 +706,18 @@ async function boot() {
         failureMessage = "本地服务连续启动失败。";
         worker.stopForRestart();
         publishStart();
+        const startFront = Boolean(startWindow && !startWindow.isDestroyed() && startWindow.isFocused() === true);
+        notifier().show(
+          { title: "本地服务需要处理", body: "本地服务连续启动失败。", kind: "crash" },
+          {
+            enabled: preferences().read().notifications !== false,
+            inTray: background || !startFront,
+            focused: () => startFront && !background,
+            open() {
+              if (!background) showStart();
+            },
+          },
+        );
         return;
       }
       if (next === "backingOff") worker.stopForRestart();
@@ -469,21 +741,29 @@ async function boot() {
 }
 
 app.on("before-quit", (event) => {
-  if (quitting) return;
+  if (stopping) return;
+  leaving = true;
   const busy = (backend && backend.child()) || (worker && worker.child());
   if (!busy) {
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
     instance.release();
     return;
   }
   event.preventDefault();
-  quitting = true;
+  stopping = true;
   Promise.resolve()
-    .then(() => (worker ? worker.stopAllForQuit() : null))
-    .then(() => (backend ? backend.stopAllForQuit() : null))
+    .then(() => quitRunningChildren({ worker, backend }))
+    .then(() => {
+      if (tray) {
+        tray.destroy();
+        tray = null;
+      }
+    })
     .then(() => instance.release())
     .finally(() => app.quit());
 });
 
-app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
-});
+app.on("window-all-closed", () => {});

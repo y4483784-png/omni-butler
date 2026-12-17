@@ -7,6 +7,33 @@ const desktopApi = {
   recreateLocalDevice() {
     return ipcRenderer.invoke("desktop-recreate");
   },
+  getSettings() {
+    return ipcRenderer.invoke("desktop-settings-get");
+  },
+  setLoginItem(openAtLogin) {
+    return ipcRenderer.invoke("desktop-settings-login", openAtLogin === true);
+  },
+  setNotifications(enabled) {
+    return ipcRenderer.invoke("desktop-settings-notifications", enabled === true);
+  },
+  setLlm(input) {
+    const body = input && typeof input === "object" ? input : {};
+    return ipcRenderer.invoke("desktop-settings-llm", {
+      baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+      apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
+    });
+  },
+  openLogs() {
+    return ipcRenderer.invoke("desktop-open-logs");
+  },
+  reportSessionEvent(event) {
+    return ipcRenderer.invoke("desktop-session-event", event);
+  },
+  onFocusSession(callback) {
+    const listener = (_event, sessionId) => callback(sessionId);
+    ipcRenderer.on("desktop-focus-session", listener);
+    return () => ipcRenderer.removeListener("desktop-focus-session", listener);
+  },
 };
 
 if (contextBridge && typeof contextBridge.exposeInMainWorld === "function") {

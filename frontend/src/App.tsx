@@ -22,6 +22,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const focus = window.omniDesktop?.onFocusSession;
+    if (typeof focus !== "function") return;
+    return focus((sessionId) => {
+      if (typeof sessionId === "number" && Number.isFinite(sessionId)) {
+        useStore.getState().setActive(sessionId);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
     setUnauthorizedHandler(() => {
       abortAllChatStreams();
       resetWorkspace();

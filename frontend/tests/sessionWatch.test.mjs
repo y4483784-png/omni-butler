@@ -332,3 +332,29 @@ test("stop during a pending load does not open a stream", async () => {
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.equal(harness.fetches.length, 0);
 });
+
+test("a desktop shell hears the session event the hidden window already received", async () => {
+  const seen = [];
+  const previous = globalThis.window;
+  globalThis.window = {
+    omniDesktop: {
+      reportSessionEvent(event) {
+        seen.push(event);
+        return Promise.resolve({ shown: false });
+      },
+    },
+  };
+  const harness = depsFor({
+    next: async () => ok('data: {"seq":1,"kind":"confirm","body":"card-token"}\n\n'),
+  });
+  harness.jobs.set(13, { cursor: 0, jobs: [] });
+  const stop = watchSession(13, harness.io);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(seen, [{ sessionId: 13, seq: 1, kind: "confirm", body: "card-token" }]);
+  } finally {
+    stop();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});

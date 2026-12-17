@@ -200,13 +200,14 @@ async function readEvents(
     for (const part of parts) {
       const line = part.trim();
       if (!line.startsWith("data:")) continue;
-      let payload: { seq?: number };
+      let payload: { seq?: number; kind?: string; body?: string };
       try {
-        payload = JSON.parse(line.slice(5).trim()) as { seq?: number };
+        payload = JSON.parse(line.slice(5).trim()) as { seq?: number; kind?: string; body?: string };
       } catch {
         continue;
       }
       if (typeof payload.seq !== "number") continue;
+      reportDesktopEvent(sessionId, payload);
       let keep = false;
       try {
         keep = await accept(payload.seq);
@@ -217,4 +218,25 @@ async function readEvents(
     }
   }
   return "abort";
+}
+
+function reportDesktopEvent(
+  sessionId: number,
+  payload: { seq?: number; kind?: string; body?: string },
+) {
+  const host = globalThis.window;
+  const bridge = host && host.omniDesktop;
+  const report = bridge && bridge.reportSessionEvent;
+  if (typeof report !== "function") return;
+  try {
+    const pending = report({
+      sessionId,
+      seq: payload.seq,
+      kind: payload.kind,
+      body: payload.body,
+    });
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch {
+    // The page keeps the event stream when the shell bridge is absent.
+  }
 }
