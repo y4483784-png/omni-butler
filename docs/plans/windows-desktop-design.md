@@ -142,6 +142,7 @@ components:
 Omni-Butler 是一个面向办公与本机工具协作的个人智能助手工作区。本次前端改版彻底替换旧版蓝色用户气泡与平直方框布局，转向**明亮、克制、高信噪比**的浅色工作区风格：
 
 - **直接进入工作区**：登录后直接呈现三栏对话主界面，不设宣传式 Hero Banner 或营销文案。
+- **桌面版与网页版共用同一套明亮界面（已定）**：本设计规范与改版后的 `frontend/` 代码**同时服务于 Windows 桌面版与保留的虚拟机网页版**，两端共用同一套样式与组件，**不拆分两套视觉主题或双份 CSS**（仅通过 `/api/capabilities` 与 `window.omniDesktop` 门控知识库入口和桌面设置面板显隐）。
 - **风格红线**：**明确不采用深色玻璃（Atmospheric Glass / backdrop-blur 暗色毛玻璃）风格**；全站以极浅灰白底色 `#FCFCFC`、充足留白与极淡 `1px` 分割线构成清晰的平面层次。
 - **视觉焦点收敛**：消息流采用「助手浅灰圆角块 `#EEEEEE`（左）」与「用户深色圆角块 `#070707`（右）」的黑白灰对比，底部输入框为白色浮起长圆角条；品牌蓝 `#4462F6` **克制地仅用于发送按钮、主确认动作与焦点环等小控件**。
 - **单机器人 + 左侧留空列**：本版仅使用单个机器人，不做群聊与多机器人管理，但在最左侧单独保留 `56px` 宽的独立机器人列（本版留空），并在布局与状态边界上预留未来多机器人演进接口。
@@ -337,15 +338,15 @@ Omni-Butler 现有 8 类卡片在视觉上统一为**同一套轻卡片骨架**�
 
 - **右侧面板**（`MemoryPanel.tsx`、`ArtifactsPanel.tsx`、`KnowledgeBasePanel.tsx`）：白底 `#FFFFFF` 抽屉，顶部 `52px` 标题栏与主顶栏等高对齐；列表项采用极淡底分割线（`1px solid var(--ob-line)`）替代厚边框盒子。
 - **模态管理页**（`DevicesPanel.tsx`、`AuditPanel.tsx`、`ChangePasswordPanel.tsx`、`UserAdminPanel.tsx`）：优先使用原生 `<dialog>`（带 `::backdrop` 轻遮罩与原生 `Esc`/焦点回退，符合 Modern Web Guidance）。
-  - `DevicesPanel.tsx`：保留设备列表与「撤销」按钮；撤销后本机工具立即停止并显示明确状态，同时提供「重新建立本机设备」主按钮（仅桌面模式下可见）。
+  - `DevicesPanel.tsx`：保留现有活跃设备列表（`GET /api/desktop/devices` 由 `desktop_devices.py:36` 过滤 `revoked_at IS NULL`）与每行「撤销」按钮。因已撤销设备会被列表过滤掉，**「重新建立本机设备」入口绝不能挂在已撤销行内**；改为在弹窗顶部（仅 Electron 桌面模式下可见）放置常驻**「本机设备状态」条**（读取桌面状态 `{ state: "active" | "revoked" | "not_enrolled", label }`）：活跃时显示当前主机名与「本机工具已就绪」；撤销后即便下方表格为空（`rows.length === 0`），顶部状态条仍清晰提示「本机设备已撤销，本地工具已停用」并提供主按钮「重新建立本机设备」（触发 Electron IPC `desktop-recreate`）。
   - `AuditPanel.tsx`：紧凑表格（`12px` + `tabular-nums`），工具名/request_id 用等宽字体，水平溢出由表格容器自身滚动承载。
 - **登录页（`LoginPage.tsx`）**：继续保留完整登录流程（Decision #15 明确不取消登录）；全屏 `#FCFCFC` 居中一张简洁白色 `16px` 圆角登录卡片（宽 `380px`，`1px solid var(--ob-line)`），输入聚焦蓝环，登录主按钮使用 `--ob-accent`。
 - **桌面设置面板（新增 `DesktopSettingsPanel.tsx`，仅在 Electron 桌面环境可见）**：
   - 开关 1：**开机自动启动**（默认关闭，调用 Electron IPC `desktop-settings:set-login-item`）
-  - 开关 2：**系统通知**（默认开启，可关闭；任务完成、待确认卡、后端异常时触发 Windows 系统通知）
+  - 开关 2：**系统通知**（默认开启，可关闭；任务完成、待确认卡、到点日程提醒、后端异常时触发 Windows 系统通知）
   - 模型连接区（无向导、普通表单）：**LLM Base URL 与 API Key**（写入本地 `runtime-secrets.json`，确保脱离 `.env` 的干净安装包在设置后即可完成对话）
-  - 状态区：**当前版本与更新状态**（展示版本号、上次检查时间、「检查更新」或「发现新版本，空闲后将自动安装」）
-  - 本机状态：**本机设备状态**（快捷跳转设备管理 / 打开日志目录）。
+  - 状态区：**当前版本与更新状态**（展示版本号、上次检查时间、「检查更新」或「发现新版本，空闲后将自动安装」及「立即重启并更新」主动覆盖入口）
+  - 本机状态：**本机设备状态**（展示当前活跃/已撤销状态，提供快捷跳转 `DevicesPanel` 与「打开日志目录」）。
 
 ### 5. 现有前端文件改造清单
 
@@ -362,7 +363,7 @@ Omni-Butler 现有 8 类卡片在视觉上统一为**同一套轻卡片骨架**�
 | `frontend/src/components/ScheduleCard.tsx` 等 7 个卡片组件 | 统一应用 `.confirm-card` 浅色圆角卡片样式 | 严格保留测试锁定中文文案、class 与 props 签名 |
 | `frontend/src/components/ArtifactsPanel.tsx`、`ChartArtifact.tsx`、`DocumentArtifact.tsx` | 统一明亮白底抽屉、浅灰网格图表配色与文档目录排版 | 保留下载与目录切换功能 |
 | `frontend/src/components/MemoryPanel.tsx`、`KnowledgeBasePanel.tsx`、`AuditPanel.tsx`、`ChangePasswordPanel.tsx`、`UserAdminPanel.tsx` | 统一浅色抽屉与原生 `<dialog>` 模态框，审计表启用 `12px` + `tabular-nums` | 保留原全部交互与权限门控 |
-| `frontend/src/components/DevicesPanel.tsx` | 统一样式 + 桌面模式下撤销后通过 Electron IPC (`desktop-recreate`) 一键「重新建立本机设备」 | 保留原列表与 `revokeDevice` API |
+| `frontend/src/components/DevicesPanel.tsx` | 统一样式 + 桌面模式下在弹窗顶部增设常驻「本机设备状态」条（因 `listDevices()` 过滤已撤销行，撤销后在顶部状态条通过 Electron IPC `desktop-recreate` 一键「重新建立本机设备」） | 保留原列表与 `revokeDevice` API |
 | `frontend/src/components/LoginPage.tsx` | 明亮极简居中白卡样式 | 保留登录流程与 cookie 机制 |
 | `frontend/src/store/useStore.ts` | 增加 `capabilities`（`kb_enabled`、`desktop_local` 等）与预留 `activeBotId = "default"` 字段 | 保持 `sessionChats`、`previewUrls`、`releasePreviewUrls` 与 `composerLifecycle.test.mjs` 契约不变 |
 | `frontend/src/api/client.ts` | 新增 `getCapabilities()`（绝不新增 `enrollDevice`，满足 `test_desktop_surface.py` 断言）；本机重建走 Electron IPC，不暴露明文 Token 接口 | 无破坏性变更 |
