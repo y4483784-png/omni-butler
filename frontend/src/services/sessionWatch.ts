@@ -3,6 +3,10 @@ import { useStore } from "../store/useStore";
 import { applySessionMessages, readSessionMessages } from "./chatStream";
 
 const controllers = new Map<number, AbortController>();
+const forwardedEvents = new Set<string>();
+const NOTICE_IDLE_MS = 80;
+const NOTICE_POLL_MS = 1000;
+const NOTICE_IDLE = new Error("notice-idle");
 
 export type WatchDeps = {
   loadJobs: (sessionId: number, signal: AbortSignal) => Promise<{ cursor: number; jobs: SessionJobRow[] }>;
@@ -168,12 +172,110 @@ export function watchSession(sessionId: number, deps?: WatchDeps): () => void {
   return stop;
 }
 
+export function createDesktopNoticeWatch(deps?: WatchDeps) {
+  const io = deps ?? defaultDeps();
+  const cursors = new Map<number, number>();
+  let ids: number[] = [];
+  let controller: AbortController | null = null;
+
+  function sync(sessionIds: readonly number[]) {
+    const wanted = new Set<number>();
+    for (const id of sessionIds) {
+      if (Number.isInteger(id)) wanted.add(id);
+    }
+    for (const id of cursors.keys()) {
+      if (!wanted.has(id)) cursors.delete(id);
+    }
+    ids = [...wanted];
+    if (controller) return;
+    controller = new AbortController();
+    void pollNotices(controller.signal, io, () => ids, cursors);
+  }
+
+  function stop() {
+    controller?.abort();
+    controller = null;
+    ids = [];
+    cursors.clear();
+  }
+
+  return { sync, stop };
+}
+
+async function pollNotices(
+  signal: AbortSignal,
+  io: WatchDeps,
+  sessionIds: () => readonly number[],
+  cursors: Map<number, number>,
+) {
+  while (!signal.aborted) {
+    for (const id of sessionIds()) {
+      if (signal.aborted) return;
+      if (!cursors.has(id)) {
+        let cursor: number | null = null;
+        try {
+          const snapshot = await io.loadJobs(id, signal);
+          if (signal.aborted) return;
+          if (typeof snapshot.cursor === "number" && Number.isFinite(snapshot.cursor)) cursor = snapshot.cursor;
+        } catch {
+          if (signal.aborted) return;
+          continue;
+        }
+        if (cursor == null) continue;
+        cursors.set(id, cursor);
+      }
+      const cursor = cursors.get(id);
+      if (cursor == null || !sessionIds().includes(id)) continue;
+      const next = await readNoticePage(id, cursor, signal, io);
+      if (signal.aborted) return;
+      if (!sessionIds().includes(id)) {
+        cursors.delete(id);
+        continue;
+      }
+      if (next != null) cursors.set(id, next);
+    }
+    try {
+      await io.sleep(NOTICE_POLL_MS, signal);
+    } catch {
+      return;
+    }
+  }
+}
+
+async function readNoticePage(sessionId: number, cursor: number, signal: AbortSignal, io: WatchDeps) {
+  if (signal.aborted) return null;
+  const child = new AbortController();
+  const onAbort = () => child.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  let advanced = cursor;
+  try {
+    await readEvents(
+      sessionId,
+      cursor,
+      child.signal,
+      io,
+      async (seq) => {
+        advanced = Math.max(advanced, seq);
+        return true;
+      },
+      NOTICE_IDLE_MS,
+    );
+    return signal.aborted ? null : advanced;
+  } catch {
+    return signal.aborted ? null : advanced;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    child.abort();
+  }
+}
+
 async function readEvents(
   sessionId: number,
   after: number,
   signal: AbortSignal,
   io: WatchDeps,
-  accept: (seq: number) => Promise<boolean>
+  accept: (seq: number) => Promise<boolean>,
+  idleMs?: number,
 ): Promise<"eof" | "error" | "abort" | "gap"> {
   if (signal.aborted) return "abort";
   let response: Response;
@@ -184,37 +286,100 @@ async function readEvents(
   }
   if (!response.ok || response.body === null) return "error";
   const reader = response.body.getReader();
+  const onAbort = () => {
+    reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
   const decoder = new TextDecoder();
   let buf = "";
-  while (!signal.aborted) {
-    let chunk: ReadableStreamReadResult<Uint8Array>;
-    try {
-      chunk = await reader.read();
-    } catch {
-      return signal.aborted ? "abort" : "error";
-    }
-    if (chunk.done) return "eof";
-    buf += decoder.decode(chunk.value, { stream: true });
-    const parts = buf.split("\n\n");
-    buf = parts.pop() ?? "";
-    for (const part of parts) {
-      const line = part.trim();
-      if (!line.startsWith("data:")) continue;
-      let payload: { seq?: number };
+  try {
+    while (!signal.aborted) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
-        payload = JSON.parse(line.slice(5).trim()) as { seq?: number };
-      } catch {
-        continue;
-      }
-      if (typeof payload.seq !== "number") continue;
-      let keep = false;
-      try {
-        keep = await accept(payload.seq);
-      } catch {
+        chunk = await readChunk(reader, idleMs);
+      } catch (error) {
+        if (error === NOTICE_IDLE) return "eof";
         return signal.aborted ? "abort" : "error";
       }
-      if (!keep) return "gap";
+      if (chunk.done) return "eof";
+      buf += decoder.decode(chunk.value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop() ?? "";
+      for (const part of parts) {
+        const line = part.trim();
+        if (!line.startsWith("data:")) continue;
+        let payload: { seq?: number; kind?: string; body?: string };
+        try {
+          payload = JSON.parse(line.slice(5).trim()) as { seq?: number; kind?: string; body?: string };
+        } catch {
+          continue;
+        }
+        if (typeof payload.seq !== "number") continue;
+        reportDesktopEvent(sessionId, payload);
+        let keep = false;
+        try {
+          keep = await accept(payload.seq);
+        } catch {
+          return signal.aborted ? "abort" : "error";
+        }
+        if (!keep) return "gap";
+      }
+    }
+    return "abort";
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function readChunk(reader: ReadableStreamDefaultReader<Uint8Array>, idleMs?: number) {
+  if (!idleMs || idleMs <= 0) return reader.read();
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    let settled = false;
+    const finish = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      settle();
+    };
+    const timer = setTimeout(() => {
+      finish(() => {
+        reader.cancel().catch(() => {});
+        reject(NOTICE_IDLE);
+      });
+    }, idleMs);
+    reader.read().then(
+      (chunk) => finish(() => resolve(chunk)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
+function reportDesktopEvent(
+  sessionId: number,
+  payload: { seq?: number; kind?: string; body?: string },
+) {
+  const host = globalThis.window;
+  const bridge = host && host.omniDesktop;
+  const report = bridge && bridge.reportSessionEvent;
+  if (typeof report !== "function") return;
+  if (typeof payload.seq === "number") {
+    const key = `${sessionId}:${payload.seq}`;
+    if (forwardedEvents.has(key)) return;
+    forwardedEvents.add(key);
+    if (forwardedEvents.size > 500) {
+      const oldest = forwardedEvents.values().next().value;
+      if (oldest !== undefined) forwardedEvents.delete(oldest);
     }
   }
-  return "abort";
+  try {
+    const pending = report({
+      sessionId,
+      seq: payload.seq,
+      kind: payload.kind,
+      body: payload.body,
+    });
+    if (pending && typeof pending.catch === "function") pending.catch(() => {});
+  } catch {
+    // The page keeps the event stream when the shell bridge is absent.
+  }
 }

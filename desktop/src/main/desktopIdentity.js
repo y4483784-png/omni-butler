@@ -201,8 +201,52 @@ function defaultApplyPassword({ python, databaseUrl, password, cwd }) {
   return { ok: false, status: status == null ? 1 : status };
 }
 
+function signAction(secret, timestamp, action) {
+  return crypto.createHmac("sha256", secret).update(`${timestamp}\n${action}`).digest("hex");
+}
+
 function signRecreate(secret, timestamp) {
-  return crypto.createHmac("sha256", secret).update(`${timestamp}\nrecreate`).digest("hex");
+  return signAction(secret, timestamp, "recreate");
+}
+
+function updateLlm(identity, input) {
+  const current = identity.secrets;
+  const baseUrl = typeof input.baseUrl === "string" ? input.baseUrl.trim() : current.LLM_BASE_URL;
+  const apiKey = typeof input.apiKey === "string" ? input.apiKey.trim() : "";
+  const next = { ...current, LLM_BASE_URL: baseUrl };
+  if (apiKey) next.LLM_API_KEY = apiKey;
+  else if (input && input.keepKey === false) next.LLM_API_KEY = "";
+  writeAtomic(path.join(identity.root, SECRETS_FILE), `${JSON.stringify(next, null, 2)}\n`);
+  identity.secrets = next;
+  return {
+    llmBaseUrl: typeof next.LLM_BASE_URL === "string" ? next.LLM_BASE_URL : "",
+    apiKeySet: typeof next.LLM_API_KEY === "string" && next.LLM_API_KEY.length > 0,
+  };
+}
+
+function rotateAdminPassword(identity, options = {}) {
+  const randomBytes = options.randomBytes || crypto.randomBytes;
+  const applyPassword = options.applyPassword || defaultApplyPassword;
+  const python =
+    options.python || process.env.OMNI_PYTHON || process.env.PYTHON || (process.platform === "win32" ? "python" : "python3");
+  const next = adminPassword(randomBytes);
+  const db = databasePath(identity.root);
+  if (fs.existsSync(db)) {
+    const applied = applyPassword({
+      python,
+      databaseUrl: sqliteFileUrl(db),
+      password: next,
+      cwd: options.backendCwd || identity.root,
+    });
+    if (!applied || applied.ok !== true) {
+      throw new Error("admin password reset failed");
+    }
+  }
+  const secrets = { ...identity.secrets, ADMIN_PASSWORD: next };
+  writeAtomic(path.join(identity.root, SECRETS_FILE), `${JSON.stringify(secrets, null, 2)}\n`);
+  identity.secrets = secrets;
+  if (identity.handoff) identity.handoff = { username: "admin", password: next };
+  return next;
 }
 
 function redactText(text, secrets) {
@@ -376,7 +420,10 @@ module.exports = {
   SECRETS_FILE,
   RESET_FLAG,
   loadIdentity,
+  signAction,
   signRecreate,
+  updateLlm,
+  rotateAdminPassword,
   sqliteDatabaseUrl,
   sqliteFileUrl,
   redactText,

@@ -32,6 +32,13 @@ type OmniDesktopBridge = {
   checkUpdate?: () => Promise<unknown>;
   restartAndUpdate?: () => Promise<unknown>;
   openLogs?: () => Promise<unknown>;
+  reportSessionEvent?: (event: {
+    sessionId?: number;
+    seq?: number;
+    kind?: string;
+    body?: string;
+  }) => Promise<unknown>;
+  onFocusSession?: (callback: (sessionId: number) => void) => () => void;
 };
 
 declare global {

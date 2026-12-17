@@ -311,11 +311,41 @@ def local_binding(request: Request):
     }
 
 
+class LocalLlm(BaseModel):
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    base_url: str = Field(default="", alias="baseUrl")
+    api_key: str = Field(default="", alias="apiKey")
+
+
 @router.get("/local/status")
 def local_status(_current_user: User = Depends(get_current_user)):
     if not settings.desktop_local_mode:
         raise HTTPException(status_code=404, detail="未找到")
     return desktop_devices.local_status()
+
+
+@router.post("/local/llm")
+def set_local_llm(
+    body: LocalLlm,
+    request: Request,
+    _current_user: User = Depends(get_current_user),
+):
+    if not settings.desktop_local_mode:
+        raise HTTPException(status_code=404, detail="未找到")
+    if not desktop_devices.desktop_signature_ok(request.headers, "llm"):
+        raise HTTPException(status_code=403, detail="forbidden")
+    url = body.base_url.strip()
+    key = body.api_key.strip()
+    if url:
+        settings.llm_base_url = url
+    else:
+        default_url = type(settings).model_fields["llm_base_url"].default
+        if isinstance(default_url, str):
+            settings.llm_base_url = default_url
+    if key:
+        settings.llm_api_key = key
+    return {"llmBaseUrl": url, "apiKeySet": bool(settings.llm_api_key)}
 
 
 @router.post("/devices/local/recreate")

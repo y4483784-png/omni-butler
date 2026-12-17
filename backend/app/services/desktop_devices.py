@@ -289,17 +289,21 @@ def recreate_signature(secret: str, timestamp: str, action: str = _RECREATE_ACTI
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 
-def recreate_signature_ok(headers, *, now: int | None = None) -> bool:
+def desktop_signature_ok(headers, action: str, *, now: int | None = None) -> bool:
     secret = _local_token()
-    action = str(headers.get("x-omni-desktop-action") or "")
+    presented_action = str(headers.get("x-omni-desktop-action") or "")
     timestamp = str(headers.get("x-omni-desktop-timestamp") or "")
     presented = str(headers.get("x-omni-desktop-signature") or "").strip().lower()
-    if not secret or action != _RECREATE_ACTION or not timestamp or not presented:
+    if not secret or presented_action != action or not timestamp or not presented:
         return False
     if not timestamp.isdigit():
         return False
     moment = int(time.time()) if now is None else int(now)
     if abs(moment - int(timestamp)) > _SIGNATURE_WINDOW_SECONDS:
         return False
-    expected = recreate_signature(secret, timestamp, action)
+    expected = recreate_signature(secret, timestamp, presented_action)
     return hmac.compare_digest(expected, presented)
+
+
+def recreate_signature_ok(headers, *, now: int | None = None) -> bool:
+    return desktop_signature_ok(headers, _RECREATE_ACTION, now=now)

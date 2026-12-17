@@ -644,3 +644,69 @@ def test_local_pickup_waits_through_409_and_legacy_403_still_exits(tmp_path, mon
     monkeypatch.setenv("DESKTOP_DEVICE_ID", "4")
     with pytest.raises(SystemExit):
         pickup_loop(Denied(), tmp_path, threading.Event())
+
+
+def test_local_llm_settings_apply_without_returning_the_key(monkeypatch) -> None:
+    from app.services.desktop_devices import recreate_signature
+
+    token = f"local-secret-llm-{uuid4().hex}"
+    name, password = _named("local-llm")
+    _person(name, password)
+    previous_url = settings.llm_base_url
+    previous_key = settings.llm_api_key
+    secret = f"sk-win7-{uuid4().hex}"
+    try:
+        _enable(monkeypatch, token, "llm-desk")
+        client = TestClient(__import__("app.main", fromlist=["app"]).app)
+        _login(client, name, password)
+        closed = client.post("/api/desktop/local/llm", json={"baseUrl": "https://llm.example/v1", "apiKey": secret})
+        assert closed.status_code == 403
+        stamp = str(int(time.time()))
+        headers = {
+            "X-Omni-Desktop-Action": "llm",
+            "X-Omni-Desktop-Timestamp": stamp,
+            "X-Omni-Desktop-Signature": recreate_signature(token, stamp, "llm"),
+        }
+        saved = client.post(
+            "/api/desktop/local/llm",
+            json={"baseUrl": "https://llm.example/v1", "apiKey": secret},
+            headers=headers,
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"llmBaseUrl": "https://llm.example/v1", "apiKeySet": True}
+        assert secret not in saved.text
+        assert settings.llm_base_url == "https://llm.example/v1"
+        assert settings.llm_api_key == secret
+        kept = client.post(
+            "/api/desktop/local/llm",
+            json={"baseUrl": "https://llm.example/v1", "apiKey": ""},
+            headers={
+                **headers,
+                "X-Omni-Desktop-Timestamp": stamp,
+                "X-Omni-Desktop-Signature": recreate_signature(token, stamp, "llm"),
+            },
+        )
+        assert kept.status_code == 200, kept.text
+        assert kept.json()["apiKeySet"] is True
+        assert settings.llm_api_key == secret
+        cleared = client.post(
+            "/api/desktop/local/llm",
+            json={"baseUrl": "  ", "apiKey": ""},
+            headers=headers,
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json() == {"llmBaseUrl": "", "apiKeySet": True}
+        assert secret not in cleared.text
+        assert settings.llm_base_url == type(settings).model_fields["llm_base_url"].default
+        assert settings.llm_api_key == secret
+        monkeypatch.setattr(settings, "desktop_local_mode", False)
+        hidden = client.post(
+            "/api/desktop/local/llm",
+            json={"baseUrl": "https://other.example", "apiKey": "other-key"},
+            headers=headers,
+        )
+        assert hidden.status_code == 404
+        assert settings.llm_base_url == type(settings).model_fields["llm_base_url"].default
+    finally:
+        settings.llm_base_url = previous_url
+        settings.llm_api_key = previous_key

@@ -52,13 +52,47 @@ The desktop shell adapts behavior from the projects below. Each file header name
 - License: Apache-2.0
 - File consulted: `app/src/start-window.mjs`
 - Used for showing the window after the first paint, with a 2 second fallback.
+- Also adapted `app/src/shell.mjs` @ 8f6705615c64f4d4ff4c163d569c853658af1bd1 for close-to-tray and Windows session-end, and `app/src/notifications.mjs` @ d8f5996be175df1063b319906458671500792a6c for focus suppression, a 50 banner cap, a 10 minute TTL, and a single click.
+
+## LobsterAI
+
+- Repository: https://github.com/netease-youdao/LobsterAI
+- Commit: 487e224a1f28633f541716083082aab6af40956a
+- License: MIT
+- Copyright (c) NetEase Youdao
+- File consulted: `src/main/trayManager.ts`
+- Used for tray icon path resolution, the tooltip, and the click and context menu.
+
+## Hermes
+
+- Repository: https://github.com/NousResearch/hermes-agent
+- Commit: 786b952eb72e0e94f1c398cc790cfb69393fd15b
+- License: MIT
+- File consulted: `apps/desktop/electron/minimize-to-tray.ts`
+- Used for Windows `blur` plus `setSkipTaskbar(true)` on hide, and for `.tmp` then rename when writing settings.
+
+## Nod
+
+- Repository: https://github.com/n8n-io/nod
+- Commit: 3a2c01f8d7101f592db0ff71318df503e2b82759
+- License: Apache-2.0
+- Files consulted: `desktop/main/login-item.mjs`, `desktop/main/main.mjs` @ a59f5896ff60193346475b3844e03ab08455c726
+- Used for `setLoginItemSettings({ openAtLogin, args: ['--background'] })`, `executableWillLaunchAtLogin` read-back, and rollback when the write does not stick. The Squirrel login-item stub is not used.
+
+## OpenMausBot notifications
+
+- Repository: https://github.com/milind-soni/OpenMausBot
+- Commit: ea3099e7ebf6844a8999871d309e2bb8250e8ad7
+- License: Apache-2.0
+- File consulted: `electron/desktop-notifications.mjs`
+- Used for the Windows `ToastEnabled` registry read and the HRESULT refusal check.
 
 ## Apache-2.0 notice
 
-This product includes software adapted from OpenMausBot, Eigent, Goose, and DS-Bot, licensed under the Apache License, Version 2.0.
+This product includes software adapted from OpenMausBot, Eigent, Goose, DS-Bot, and Nod, licensed under the Apache License, Version 2.0.
 
 You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
 
 ## MIT notice
 
-This product includes software adapted from OpenSuperBot and FullDots, licensed under the MIT License. The copyright lines above are retained.
+This product includes software adapted from OpenSuperBot, FullDots, LobsterAI, and Hermes, licensed under the MIT License. The copyright lines above are retained.
