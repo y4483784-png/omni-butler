@@ -194,6 +194,31 @@ def test_nonempty_allowlist_contains_the_path(tmp_path):
     assert path_guard.refusal("read_file", {"path": str(outside)}, [], base) is None
 
 
+def test_windows_shaped_paths_stay_inside_one_root():
+    root = r"C:\中文目录"
+    roots = [root]
+    assert path_guard.allowed(r"C:\中文目录\笔记.txt", roots, root) is True
+    assert path_guard.allowed("c:/中文目录/子/笔记.txt", roots, root) is True
+    assert path_guard.allowed(r"C:\中文目录\..\Windows\system32", roots, root) is False
+    assert path_guard.allowed(r"D:\中文目录\笔记.txt", roots, root) is False
+    assert path_guard.allowed(r"C:\中文目录2\笔记.txt", roots, root) is False
+
+
+def test_windows_file_state_key_is_one_stamp_after_restart(tmp_path):
+    from app.agents.tools.registry import ensure_hermes_path
+
+    ensure_hermes_path()
+    from tools.file_state import get_registry, known_reads
+
+    get_registry().clear()
+    get_registry().record_read("task-win", "C:/中文目录/笔记.txt", mtime=1.0)
+    save_file_state(tmp_path, "task-win")
+    get_registry().clear()
+    assert known_reads("task-win") == []
+    load_file_state(tmp_path, "task-win")
+    assert known_reads("task-win") == [r"C:\中文目录\笔记.txt"]
+
+
 def test_stored_results_are_scrubbed():
     token = "ghp_" + ("b" * 36)
     stored = bound_tool_result(f"token {token}")

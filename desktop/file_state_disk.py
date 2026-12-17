@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from desktop.path_guard import windows_key
+
 
 def _safe(task_id: str) -> str:
     text = str(task_id)
@@ -63,6 +65,17 @@ def _path(state_dir: Path, task_id: str) -> Path:
     return Path(state_dir) / "file-state" / f"{_safe(task_id)}.json"
 
 
+def _fold_file_state(payload: dict) -> dict:
+    """Fold Windows-shaped read and writer keys. POSIX keys stay as stored."""
+    folded = dict(payload)
+    for name in ("reads", "writers"):
+        table = payload.get(name)
+        if not isinstance(table, dict):
+            continue
+        folded[name] = {windows_key(str(key)): value for key, value in table.items()}
+    return folded
+
+
 def save(state_dir: Path, task_id: str) -> None:
     from tools.file_state import export_task
     from tools.file_tools_read_tracking import export_tracker
@@ -71,7 +84,7 @@ def save(state_dir: Path, task_id: str) -> None:
     directory = Path(state_dir) / "file-state"
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     payload = {
-        "file_state": export_task(task_id),
+        "file_state": _fold_file_state(export_task(task_id)),
         "tracker": _encode(export_tracker(task_id)),
     }
     atomic_json_write(_path(state_dir, task_id), payload, mode=0o600)
@@ -90,6 +103,7 @@ def load(state_dir: Path, task_id: str) -> None:
     from tools.file_state import import_task
     from tools.file_tools_read_tracking import import_tracker
 
-    import_task(task_id, payload.get("file_state") if isinstance(payload.get("file_state"), dict) else {})
+    raw_state = payload.get("file_state")
+    import_task(task_id, _fold_file_state(raw_state) if isinstance(raw_state, dict) else {})
     tracker = payload.get("tracker")
     import_tracker(task_id, _decode(tracker) if isinstance(tracker, dict) else {})
