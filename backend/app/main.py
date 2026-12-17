@@ -20,6 +20,7 @@ from app.api import (
     sessions,
 )
 from app.core.bootstrap import ensure_bootstrap_users
+from app.core.parent_guard import install_parent_watch
 from app.core.config import check_zhipu_endpoints, settings
 from app.core.db import SessionLocal, checkpoint_wal, init_db
 from app.core.health import readiness_checks
@@ -43,6 +44,7 @@ def _cors_origins() -> list[str]:
 
 @asynccontextmanager
 async def lifespan(_app):
+    install_parent_watch()
     check_insecure_secrets()
     if settings.kb_enabled:
         check_zhipu_endpoints()

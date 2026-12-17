@@ -1,0 +1,84 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #fcfcfc;
+  color: #141414;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+main {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 36px 40px;
+}
+
+.mark {
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  border-radius: 10px;
+  background: #4462f6;
+  color: #fcfcfc;
+  font-size: 13px;
+  line-height: 36px;
+  text-align: center;
+}
+
+h1 {
+  margin: 16px 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+#phase,
+#hint,
+#failure {
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.failure {
+  color: #8a1f1f;
+}
+
+.secret {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f3f3f3;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  letter-spacing: 0.02em;
+  user-select: text;
+}
+
+button {
+  margin: 12px 8px 0 0;
+  border: 1px solid rgba(20, 20, 20, 0.12);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #141414;
+  padding: 6px 14px;
+  font: inherit;
+}
+
+#copy,
+#retry,
+#wait {
+  border-color: transparent;
+  background: #4462f6;
+  color: #fcfcfc;
+}
+
+pre {
+  max-height: 96px;
+  overflow: auto;
+  margin: 12px 0 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f7f7f7;
+  color: #141414;
+  font-size: 11px;
+  white-space: pre-wrap;
+}

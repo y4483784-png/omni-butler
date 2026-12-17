@@ -602,19 +602,26 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "frontend" not in json.dumps(package)
     main = (REPO / "desktop" / "main.js").read_text(encoding="utf-8")
     preload = (REPO / "desktop" / "preload.js").read_text(encoding="utf-8")
-    assert "http://127.0.0.1:5173" in main
+    identity = (REPO / "desktop" / "src" / "main" / "desktopIdentity.js").read_text(encoding="utf-8")
+    assert "http://127.0.0.1:5173" not in main
+    assert "8001" not in main
+    assert "enrollOnce" not in main
+    assert "enrollIfNeeded" not in main
     assert "nodeIntegration: false" in main
     assert "contextIsolation: true" in main
     assert "process.env.DESKTOP_PACKAGE_TOKEN" not in main
-    assert "DESKTOP_PACKAGE_TOKEN:" in main
-    assert "package-token" in main
-    assert "package-device" in main
-    assert "DESKTOP_DEVICE_ID:" in main
-    assert "0o600" in main
+    assert "package-token" not in main
+    assert "package-device" not in main
+    assert "OMNI_LOCAL_DESKTOP_TOKEN" in identity
+    assert "0o600" in identity
+    assert "local-device-secret" in identity
     assert "shell: false" in main
     assert "desktop-propose" in main
     assert "desktop-confirm" in main
+    assert "desktop-recreate" in main
     assert "confirm_local" not in main
+    assert "os.kill" not in main
+    assert "taskkill" not in main
     assert "打开测试文件" not in preload
     assert "运行测试程序" not in preload
     assert "write_file" in preload
@@ -625,6 +632,11 @@ def test_web_sources_do_not_carry_the_package_buttons() -> None:
     assert "data-mode" in preload
     assert "data-desktop-confirm" in preload
     assert "DESKTOP_PACKAGE_TOKEN" not in preload
+    assert "recreateLocalDevice" in preload
+    assert "desktop-recreate" in preload
+    assert "contextBridge" in preload
+    assert "OMNI_LOCAL_DESKTOP_TOKEN" not in preload
+    assert "runtime-secrets" not in preload
     panel = (REPO / "frontend" / "src" / "components" / "DevicesPanel.tsx").read_text(encoding="utf-8")
     client = (REPO / "frontend" / "src" / "api" / "client.ts").read_text(encoding="utf-8")
     assert "revokeDevice" in panel

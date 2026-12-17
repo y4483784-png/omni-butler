@@ -1,4 +1,17 @@
-const { ipcRenderer } = require("electron");
+const electron = require("electron");
+
+const ipcRenderer = electron.ipcRenderer;
+const contextBridge = electron.contextBridge;
+
+const desktopApi = {
+  recreateLocalDevice() {
+    return ipcRenderer.invoke("desktop-recreate");
+  },
+};
+
+if (contextBridge && typeof contextBridge.exposeInMainWorld === "function") {
+  contextBridge.exposeInMainWorld("omniDesktop", desktopApi);
+}
 
 const LEGACY = [];
 const WORKER_ACTIONS = ["write_file", "patch", "terminal", "process_manage"];
