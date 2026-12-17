@@ -1,0 +1,64 @@
+# Third-party notices
+
+The desktop shell adapts behavior from the projects below. Each file header names the upstream file, commit, and license. nanoMuse is GPL-3.0. None of its source is included. The slow-start wait is an independent implementation.
+
+## OpenMausBot
+
+- Repository: https://github.com/milind-soni/OpenMausBot
+- Commit: 1ca63f8214f9c1f3d17ce75a3d0861cb17c9b0f3
+- License: Apache-2.0
+- Files consulted: `electron/single-instance.mjs`, `electron/server-supervisor.mjs`
+- Used for the single-instance lock release and the 1s/2s/4s backoff that clears after 60 seconds.
+
+## Eigent
+
+- Repository: https://github.com/eigent-ai/eigent
+- Commit: 4a628e8098e3570cec0a367668dc669f8d12b32b
+- License: Apache-2.0
+- File consulted: `electron/main/desktopIdentity.ts`
+- Used for the `desk_` instance id and the exclusive `wx` create.
+
+## OpenSuperBot
+
+- Repository: https://github.com/wolfqing/OpenSuperBot
+- Commit: d95990d326655718389ae34b9d4b202403f0e9f7
+- License: MIT
+- Copyright (c) 2026 wolfqing and OpenSuperBot contributors
+- File consulted: `desktop/src/supervisor.ts`
+- Used for `StringDecoder` UTF-8 line buffering.
+
+## Goose
+
+- Repository: https://github.com/aaif-goose/goose
+- Commit: 15bc94d1c883200e0a0443f3df7e9f7c948d017a
+- License: Apache-2.0
+- File consulted: `ui/desktop/src/gooseServe.ts`
+- Used for the `127.0.0.1` port probe, `windowsHide`, and `taskkill /pid /f /t` on quit only.
+
+## FullDots
+
+- Repository: https://github.com/asasemahmed/FullDots
+- Commit: a98c7a927cc0ff41d33692e92ebd1c1f9a2dbae7
+- License: MIT
+- Copyright (c) Atai Barkai
+- Copyright (c) 2026 asemabdallah (FullDots modifications)
+- File consulted: `desktop/index.html`
+- Used for the waiting page and the failure actions.
+
+## DS-Bot
+
+- Repository: https://github.com/Fei-Craft/DS-Bot
+- Commit: 9f5c1ee38f2e6da145afeed8e3559384089d22b6
+- License: Apache-2.0
+- File consulted: `app/src/start-window.mjs`
+- Used for showing the window after the first paint, with a 2 second fallback.
+
+## Apache-2.0 notice
+
+This product includes software adapted from OpenMausBot, Eigent, Goose, and DS-Bot, licensed under the Apache License, Version 2.0.
+
+You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+## MIT notice
+
+This product includes software adapted from OpenSuperBot and FullDots, licensed under the MIT License. The copyright lines above are retained.
