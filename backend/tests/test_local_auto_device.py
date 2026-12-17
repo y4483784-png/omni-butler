@@ -710,3 +710,99 @@ def test_local_llm_settings_apply_without_returning_the_key(monkeypatch) -> None
     finally:
         settings.llm_base_url = previous_url
         settings.llm_api_key = previous_key
+
+
+def test_update_hold_pauses_new_desktop_work_claims(monkeypatch) -> None:
+    from app.tasks.inproc_runner import hold_for_update, release_update_hold, reset_update_hold
+
+    token = f"local-secret-hold-{uuid4().hex}"
+    name, password = _named("local-hold")
+    _enable(monkeypatch, token)
+    owner = _person(name, password)
+    client = TestClient(__import__("app.main", fromlist=["app"]).app)
+    _login(client, name, password)
+    device_id = int(_binding(client, token).json()["device_id"])
+    request_id = f"hold-claim-{uuid4().hex}"
+    db = SessionLocal()
+    try:
+        db.add(
+            DesktopWorkItem(
+                request_id=request_id,
+                user_id=owner,
+                device_id=None,
+                task_run_id=1,
+                tool_call_pk=int(uuid4().int % 1_000_000_000) + 1,
+                tool_call_id="hold-claim",
+                action="read_file",
+                status="queued",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    reset_update_hold()
+    granted = hold_for_update()
+    assert granted is not None
+    paused = client.post(
+        "/api/desktop/work/claim",
+        json={"device_id": device_id},
+        headers={"X-Omni-Package": token},
+    )
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["kind"] == "empty"
+    db = SessionLocal()
+    try:
+        held = db.get(DesktopWorkItem, request_id)
+        assert held is not None
+        assert held.status == "queued"
+    finally:
+        db.close()
+
+    assert release_update_hold(granted["hold_token"]) is True
+    claimed = client.post(
+        "/api/desktop/work/claim",
+        json={"device_id": device_id},
+        headers={"X-Omni-Package": token},
+    )
+    assert claimed.status_code == 200, claimed.text
+    assert claimed.json()["kind"] == "claimed"
+    assert claimed.json()["request_id"] == request_id
+    reset_update_hold()
+
+    monkeypatch.setattr(settings, "desktop_local_mode", False)
+    reset_update_hold()
+    granted = hold_for_update()
+    vm_name, vm_password = _named("vm-hold")
+    vm_user = _person(vm_name, vm_password)
+    vm = TestClient(__import__("app.main", fromlist=["app"]).app)
+    _login(vm, vm_name, vm_password)
+    enrolled = vm.post("/api/desktop/devices", json={"label": "vm-hold"})
+    assert enrolled.status_code == 200, enrolled.text
+    vm_request = f"vm-hold-{uuid4().hex}"
+    db = SessionLocal()
+    try:
+        db.add(
+            DesktopWorkItem(
+                request_id=vm_request,
+                user_id=vm_user,
+                device_id=None,
+                task_run_id=1,
+                tool_call_pk=int(uuid4().int % 1_000_000_000) + 1,
+                tool_call_id="vm-hold",
+                action="read_file",
+                status="queued",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    vm_claim = vm.post(
+        "/api/desktop/work/claim",
+        json={"device_id": int(enrolled.json()["id"])},
+        headers={"X-Omni-Package": enrolled.json()["token"]},
+    )
+    reset_update_hold()
+    assert granted is not None
+    assert vm_claim.status_code == 200, vm_claim.text
+    assert vm_claim.json()["kind"] == "claimed"

@@ -112,6 +112,22 @@ The desktop shell adapts behavior from the projects below. Each file header name
 - File consulted: `ui/desktop/electron-builder.nsis.yml`
 - Used for per-user NSIS settings and the installer channel marker written at install time.
 
+## Goose auto-update feed
+
+- Repository: https://github.com/aaif-goose/goose
+- Commit: dd17bf2021f3fb3b326c471593c352e1b0d62bbd
+- License: Apache-2.0
+- File consulted: `ui/desktop/src/utils/autoUpdater.ts`
+- Used for the electron-updater GitHub Releases feed. NSIS updates stay gated on `.installer-channel`. Goose ZIP fallback is not used.
+
+## OpenMausBot quiet update
+
+- Repository: https://github.com/milind-soni/OpenMausBot
+- Commit: 0674580efe916bd6853dcaa52ec452f4b052f10b
+- License: Apache-2.0
+- Files consulted: `electron/updater.mjs`, `electron/update-when-quiet.mjs`, `electron/update-when-quiet-main.mjs`, `server/move-waits.ts`
+- Used for unsigned updates that omit `publisherName`, `powerSaveBlocker` during download, a 10 second resume delay, a 3-try quiet install limit, hold and release around install, away and out-of-sight windows, and reopening hidden. The 30 minute wait ceiling is a design reference. The Python busy probe already applies it.
+
 ## OpenMausBot electron-builder
 
 - Repository: https://github.com/milind-soni/OpenMausBot

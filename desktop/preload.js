@@ -23,6 +23,12 @@ const desktopApi = {
       apiKey: typeof body.apiKey === "string" ? body.apiKey : "",
     });
   },
+  checkUpdate() {
+    return ipcRenderer.invoke("desktop-check-update");
+  },
+  restartAndUpdate() {
+    return ipcRenderer.invoke("desktop-restart-and-update");
+  },
   openLogs() {
     return ipcRenderer.invoke("desktop-open-logs");
   },

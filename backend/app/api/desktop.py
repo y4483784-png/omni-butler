@@ -16,6 +16,7 @@ from app.core.deps import get_db_scoped
 from app.models.models import User
 from app.services import desktop_devices
 from app.services.desktop_work import claim_work, finish_work, reconcile_work
+from app.tasks.inproc_runner import hold_active
 from app.services.local_action import (
     LocalClosed,
     commit_local,
@@ -372,6 +373,8 @@ def work_claim(
     bundle: tuple[int, PackageProof, Session] = Depends(_desktop_call),
 ):
     user_id, proof, db = bundle
+    if settings.desktop_local_mode and hold_active():
+        return {"kind": "empty"}
     try:
         return claim_work(db, user_id=user_id, proof=proof, device_id=body.device_id)
     except LocalClosed as exc:
