@@ -1,0 +1,55 @@
+name: desktop-windows-build
+
+on:
+  pull_request:
+  push:
+    branches: ["release"]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows desktop package
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Check packaging contract
+        working-directory: desktop
+        run: npm run check:packaging
+
+      - name: Build Windows installer
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist:win
+
+      - name: Assert unsigned update metadata
+        shell: pwsh
+        run: |
+          $text = Get-Content desktop/release/win-unpacked/resources/app-update.yml -Raw
+          if ($text -match 'publisherName') { throw 'app-update.yml must omit publisherName' }
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: omni-butler-windows
+          path: |
+            desktop/release/Omni-Butler-*-win-x64-setup.exe
+            desktop/release/latest.yml
+          if-no-files-found: error

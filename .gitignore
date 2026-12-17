@@ -16,6 +16,13 @@ debug-*.lo
 node_modules/
 dist/
 
+# Windows desktop packaging outputs
+desktop/resources/mingit/
+desktop/resources/MinGit-*.zip
+desktop/resources/MinGit-*.zip.download
+desktop/build/
+desktop/release/
+
 # Editor / OS
 .vscode/
 .idea/

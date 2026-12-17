@@ -3,10 +3,18 @@
   "private": true,
   "version": "0.1.0",
   "main": "main.js",
+  "author": "Omni-Butler",
+  "description": "Omni-Butler Windows desktop shell",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "setup:mingit": "node scripts/setup-mingit.mjs --required",
+    "build:python": "python scripts/build-python-runtime.py",
+    "build:frontend": "npm --prefix ../frontend run build",
+    "dist:win": "npm run setup:mingit && npm run build:python && npm run build:frontend && electron-builder --win --x64 --config electron-builder.yml --publish never",
+    "check:packaging": "node scripts/check-desktop-packaging.mjs"
   },
-  "dependencies": {
-    "electron": "^33.2.0"
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
   }
 }

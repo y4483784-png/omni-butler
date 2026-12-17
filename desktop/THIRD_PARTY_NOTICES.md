@@ -87,6 +87,39 @@ The desktop shell adapts behavior from the projects below. Each file header name
 - File consulted: `electron/desktop-notifications.mjs`
 - Used for the Windows `ToastEnabled` registry read and the HRESULT refusal check.
 
+## LobsterAI MinGit setup
+
+- Repository: https://github.com/netease-youdao/LobsterAI
+- Commit: 4ca5f8500f2c2175bf95317cef560f4a98f03dd2
+- License: MIT
+- Copyright (c) 2026 NetEase Youdao
+- File consulted: `scripts/setup-mingit.js`
+- Used for MinGit preparation, pruning, offline and mirror archive variables, runtime `dev/shm` directories, and `bash.exe` detection.
+
+## Eigent MinGit pin
+
+- Repository: https://github.com/eigent-ai/eigent
+- Commit: 1986c1938244f9a6c11379084701045ce3029896
+- License: Apache-2.0
+- File consulted: `scripts/preinstall-deps.js` `installMinGit`
+- Used for the MinGit 2.55.0.3 pin, hardcoded SHA256, version marker, and `cmd/git.exe` presence check. The uv venv packaging is not used.
+
+## Goose NSIS
+
+- Repository: https://github.com/aaif-goose/goose
+- Commit: dd17bf2021f3fb3b326c471593c352e1b0d62bbd
+- License: Apache-2.0
+- File consulted: `ui/desktop/electron-builder.nsis.yml`
+- Used for per-user NSIS settings and the installer channel marker written at install time.
+
+## OpenMausBot electron-builder
+
+- Repository: https://github.com/milind-soni/OpenMausBot
+- Commit: 0674580efe916bd6853dcaa52ec452f4b052f10b
+- License: Apache-2.0
+- File consulted: `electron-builder.yml`
+- Used for GitHub Releases publish settings. `publisherName` is omitted so unsigned builds skip Authenticode checks.
+
 ## Apache-2.0 notice
 
 This product includes software adapted from OpenMausBot, Eigent, Goose, DS-Bot, and Nod, licensed under the Apache License, Version 2.0.
@@ -95,4 +128,4 @@ You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2
 
 ## MIT notice
 
-This product includes software adapted from OpenSuperBot, FullDots, LobsterAI, and Hermes, licensed under the MIT License. The copyright lines above are retained.
+This product includes software adapted from OpenSuperBot, FullDots, LobsterAI, and Hermes, licensed under the MIT License. The copyright lines above are retained. LobsterAI MinGit setup keeps Copyright (c) 2026 NetEase Youdao.
