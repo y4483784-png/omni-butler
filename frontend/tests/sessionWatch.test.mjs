@@ -409,3 +409,90 @@ test("a tray watch hears a session that is not on screen and reports that event 
     else globalThis.window = previous;
   }
 });
+
+test("several sessions do not leave one open event stream each", async () => {
+  let open = 0;
+  let maxOpen = 0;
+  const harness = depsFor({
+    next: (sessionId, after, signal) => {
+      let settled = false;
+      const stream = new ReadableStream({
+        start(controller) {
+          open += 1;
+          maxOpen = Math.max(maxOpen, open);
+          const release = () => {
+            if (settled) return;
+            settled = true;
+            open -= 1;
+            try {
+              controller.close();
+            } catch {
+              // The reader already cancelled this stream.
+            }
+          };
+          if (signal.aborted) {
+            release();
+            return;
+          }
+          signal.addEventListener("abort", release, { once: true });
+        },
+        cancel() {
+          if (settled) return;
+          settled = true;
+          open -= 1;
+        },
+      });
+      return new Response(stream, { status: 200 });
+    },
+  });
+  for (const id of [51, 52, 53, 54, 55, 56, 57]) {
+    harness.jobs.set(id, { cursor: 4, jobs: [] });
+  }
+  const { createDesktopNoticeWatch } = await import("../src/services/sessionWatch.ts");
+  const notices = createDesktopNoticeWatch(harness.io);
+  notices.sync([51, 52, 53, 54, 55, 56, 57]);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.ok(harness.fetches.length >= 2);
+    assert.ok(maxOpen <= 1);
+    assert.ok(open <= 1);
+  } finally {
+    notices.stop();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(open, 0);
+});
+
+test("a failed starting snapshot does not replay old events", async () => {
+  const seen = [];
+  const previous = globalThis.window;
+  globalThis.window = {
+    omniDesktop: {
+      reportSessionEvent(event) {
+        seen.push(event);
+        return Promise.resolve({ shown: true });
+      },
+    },
+  };
+  const harness = depsFor({
+    next: async () => ok('data: {"seq":1,"kind":"notice","body":"old reminder"}\n\n'),
+  });
+  harness.io.loadJobs = async () => {
+    throw new Error("snapshot down");
+  };
+  const { createDesktopNoticeWatch } = await import("../src/services/sessionWatch.ts");
+  const notices = createDesktopNoticeWatch(harness.io);
+  notices.sync([58]);
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(seen.length, 0);
+    assert.equal(
+      harness.fetches.some((row) => row.after === 0),
+      false,
+    );
+  } finally {
+    notices.stop();
+    if (previous === undefined) delete globalThis.window;
+    else globalThis.window = previous;
+  }
+});
