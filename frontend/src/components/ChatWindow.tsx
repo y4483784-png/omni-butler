@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store/useStore";
-import { hydrateSessionMessages, startChatStream } from "../services/chatStream";
+import { hydrateSessionMessages, startChatStream, stopChatStream } from "../services/chatStream";
 import { watchSession } from "../services/sessionWatch";
 import type { ChatMsg, MeetingBrief } from "../api/client";
 import { imageFromFile } from "../chatImage";
@@ -58,10 +58,13 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   const openArtifact = useStore((s) => s.openArtifact);
   const patchSessionChat = useStore((s) => s.patchSessionChat);
   const useKb = useStore((s) => s.useKb);
+  const kbEnabled = useStore((s) => s.kbEnabled);
   const setUseKb = useStore((s) => s.setUseKb);
   const setKbPanelOpen = useStore((s) => s.setKbPanelOpen);
   const setMemoryPanelOpen = useStore((s) => s.setMemoryPanelOpen);
+  const toggleSidebar = useStore((s) => s.toggleSidebar);
   const kbFocusIds = useStore((s) => s.kbFocusIds);
+  const sessionTitle = useStore((s) => s.sessions.find((item) => item.id === sessionId)?.title ?? "");
 
   useEffect(() => {
     hydrateSessionMessages(sessionId);
@@ -175,25 +178,37 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
     });
   }
 
+  const multi = input.includes("\n") || pending.length > 0;
+
   return (
     <div className="chat">
       <div className="chat-toolbar">
-        <label className="kb-toggle" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
-          <input
-            type="checkbox"
-            checked={useKb}
-            onChange={(e) => setUseKb(e.target.checked)}
-          />
-          强制知识库
-        </label>
-        <button type="button" className="ghost-btn" onClick={() => setKbPanelOpen(true)}>
-          管理文档
+        <button type="button" className="sidebar-toggle" aria-label="会话列表" onClick={toggleSidebar}>
+          列表
         </button>
-        <button type="button" className="ghost-btn" onClick={() => setMemoryPanelOpen(true)}>
-          记忆
-        </button>
-        {routeHint ? <span className="route-hint">{routeHint}</span> : null}
-        {phaseHint ? <span className="route-hint phase-hint">{phaseHint}</span> : null}
+        <h1 className="chat-title">{sessionTitle}</h1>
+        <div className="chat-toolbar-end">
+          {kbEnabled ? (
+            <>
+              <label className="kb-toggle" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
+                <input
+                  type="checkbox"
+                  checked={useKb}
+                  onChange={(e) => setUseKb(e.target.checked)}
+                />
+                强制知识库
+              </label>
+              <button type="button" className="ghost-btn" onClick={() => setKbPanelOpen(true)}>
+                管理文档
+              </button>
+            </>
+          ) : null}
+          <button type="button" className="ghost-btn" onClick={() => setMemoryPanelOpen(true)}>
+            记忆
+          </button>
+          {routeHint ? <span className="route-hint">{routeHint}</span> : null}
+          {phaseHint ? <span className="route-hint phase-hint">{phaseHint}</span> : null}
+        </div>
       </div>
       <UpcomingEvents />
       <div className="messages">
@@ -206,6 +221,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               {job.unresolved_sentence ? ` ${job.unresolved_sentence}` : ""}
             </p>
           ))}
+        <div className="msg-stream msg-list">
         {messages.map((m, i) => (
           <MessageRow
             key={m.id ?? `local-${i}`}
@@ -246,6 +262,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
           />
         ))}
         <div ref={endRef} />
+        </div>
       </div>
       <div className="composer-wrap">
         {pending.length > 0 ? (
@@ -261,14 +278,16 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
           </div>
         ) : null}
         {imageError ? <p className="composer-image-error">{imageError}</p> : null}
-        <div className="composer">
+        <div className="composer composer-bar" data-composer={multi ? "multi" : "single"}>
           <textarea
             value={input}
             maxLength={MAX_CHARS}
             placeholder={
-              useKb
-                ? "强制知识库：基于已上传文档提问…"
-                : "输入消息，Enter 发送 / Shift+Enter 换行（可自动走知识库）"
+              !kbEnabled
+                ? "输入消息，Enter 发送 / Shift+Enter 换行"
+                : useKb
+                  ? "强制知识库：基于已上传文档提问…"
+                  : "输入消息，Enter 发送 / Shift+Enter 换行（可自动走知识库）"
             }
             onChange={(e) => publish(setComposerText(composerRef.current, e.target.value))}
             onKeyDown={(e) => {
@@ -289,12 +308,24 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               event.target.value = "";
             }}
           />
-          <button type="button" className="attach-btn" onClick={() => fileRef.current?.click()}>
-            图片
+          <button type="button" className="attach-btn" aria-label="添加图片" onClick={() => fileRef.current?.click()}>
+            <AttachIcon />
           </button>
-          <button disabled={busy || (!input.trim() && pending.length === 0)} onClick={send}>
-            发送
-          </button>
+          {busy ? (
+            <button type="button" className="send-btn is-stop" aria-label="停止" onClick={() => stopChatStream(sessionId)}>
+              <StopIcon />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="send-btn"
+              aria-label="发送"
+              onClick={send}
+              disabled={!input.trim() && pending.length === 0}
+            >
+              <SendIcon />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -335,7 +366,7 @@ function MessageRow({
   const isStreaming = m.role === "assistant" && isLast && thinking && !m.content;
 
   return (
-    <div className={`row ${m.role}`}>
+    <div className={`row ${m.role} msg-${m.role}`}>
       <div className="bubble">
         {m.localImages && m.localImages.length > 0 ? (
           <div className="bubble-images">
@@ -430,5 +461,31 @@ function MessageRow({
         )}
       </div>
     </div>
+  );
+}
+
+function AttachIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <rect x="4" y="6" width="16" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="9" cy="11" r="1.3" fill="currentColor" />
+      <path d="M8 16.2 11.1 13a1 1 0 0 1 1.4 0L16 16.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <path d="M12 19V5M6.5 10.5 12 5l5.5 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />
+    </svg>
   );
 }

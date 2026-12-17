@@ -5,13 +5,21 @@ import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { KnowledgeBasePanel } from "./components/KnowledgeBasePanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { LoginPage } from "./components/LoginPage";
+import { BotRail } from "./components/BotRail";
 import { useStore } from "./store/useStore";
-import { fetchMe, listSessions, setUnauthorizedHandler, type AuthUser } from "./api/client";
+import { fetchMe, getCapabilities, listSessions, setUnauthorizedHandler, type AuthUser } from "./api/client";
 import { abortAllChatStreams } from "./services/chatStream";
 
 export default function App() {
-  const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, setSessions, resetWorkspace } = useStore();
+  const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, sidebarCollapsed, setSessions, resetWorkspace } =
+    useStore();
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
+
+  useEffect(() => {
+    getCapabilities()
+      .then((c) => useStore.getState().setCapabilities(c))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
@@ -60,8 +68,9 @@ export default function App() {
 
   return (
     <div
-      className={`app${artifactOpen ? " with-artifact" : ""}${kbPanelOpen || memoryPanelOpen ? " with-kb" : ""}`}
+      className={`app app-shell${artifactOpen ? " with-artifact" : ""}${kbPanelOpen || memoryPanelOpen ? " with-kb" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
     >
+      <BotRail />
       <SessionSidebar
         user={user}
         onLogout={() => {
@@ -70,16 +79,18 @@ export default function App() {
           setUser(null);
         }}
       />
-      <main className="main">
-        {activeId ? (
-          <ChatWindow sessionId={activeId} />
-        ) : (
-          <div className="empty">从左侧选择或新建一个会话开始</div>
-        )}
-      </main>
-      <KnowledgeBasePanel />
-      <MemoryPanel />
-      <ArtifactsPanel />
+      <div className="workspace">
+        <main className="main chat-workspace">
+          {activeId ? (
+            <ChatWindow sessionId={activeId} />
+          ) : (
+            <div className="empty">从左侧选择或新建一个会话开始</div>
+          )}
+        </main>
+        <KnowledgeBasePanel />
+        <MemoryPanel />
+        <ArtifactsPanel />
+      </div>
     </div>
   );
 }
