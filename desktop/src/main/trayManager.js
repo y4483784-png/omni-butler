@@ -55,14 +55,20 @@ function activationForSecondLaunch({ windows, launchedHidden, ready }) {
   return { action: "show-start" };
 }
 
-function trayMenuTemplate({ onOpen, onCheckUpdate, onResetPassword, onExit }) {
-  return [
+function trayMenuTemplate({ onOpen, onCheckUpdate, onResetPassword, onRestartAndUpdate, onExit }) {
+  const items = [
     { label: "打开 Omni-Butler", click: onOpen },
     { label: "检查更新", click: onCheckUpdate },
+  ];
+  if (typeof onRestartAndUpdate === "function") {
+    items.push({ label: "立即重启并更新", click: onRestartAndUpdate });
+  }
+  items.push(
     { label: "重置本机管理员密码", click: onResetPassword },
     { type: "separator" },
     { label: "退出", click: onExit },
-  ];
+  );
+  return items;
 }
 
 async function quitRunningChildren({ worker, backend }) {
@@ -110,12 +116,12 @@ async function confirmPasswordReset({ dialog, clipboard, rotate, log = console }
   return { reset: true };
 }
 
-function createTray({ iconPath, onOpen, onCheckUpdate, onResetPassword, onExit }) {
+function createTray({ iconPath, onOpen, onCheckUpdate, onResetPassword, onRestartAndUpdate, onExit }) {
   const { Menu, Tray, nativeImage } = require("electron");
   const tray = new Tray(nativeImage.createFromPath(iconPath));
   tray.setToolTip("Omni-Butler");
   const menu = Menu.buildFromTemplate(
-    trayMenuTemplate({ onOpen, onCheckUpdate, onResetPassword, onExit }),
+    trayMenuTemplate({ onOpen, onCheckUpdate, onResetPassword, onRestartAndUpdate, onExit }),
   );
   tray.on("click", () => onOpen());
   tray.on("right-click", () => tray.popUpContextMenu(menu));

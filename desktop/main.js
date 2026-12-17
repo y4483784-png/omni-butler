@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, session, shell } = require("electron");
+const { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, powerMonitor, session, shell } = require("electron");
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -27,6 +27,15 @@ const { bundledGitBash, createWorkerSupervisor } = require("./src/main/workerSup
 const { activateExistingWindow, createSingleInstance } = require("./src/main/singleInstance");
 const { createStartWindow, renderStartState, startPage } = require("./src/main/startWindow");
 const { createSettingsStore, publicDesktopSettings } = require("./src/main/settingsStore");
+const { createDesktopUpdater } = require("./src/main/autoUpdater");
+const {
+  LOOK_EVERY_MS,
+  createQuietInstaller,
+  createQuietRecord,
+  launchAfter,
+  userAway,
+  workerIdle,
+} = require("./src/main/updateWhenQuiet");
 const { setLoginItem } = require("./src/main/loginItem");
 const {
   APP_USER_MODEL_ID,
@@ -74,6 +83,13 @@ let settingsStore = null;
 let tray = null;
 let notifications = null;
 let windowsToastOff = null;
+let desktopUpdater = null;
+let quietInstaller = null;
+let quietRecord = null;
+let hiddenSince = null;
+let screenLocked = false;
+let quietTimer = null;
+let quietLaunch = null;
 const seenSessionEvents = new Set();
 
 function spawnChild(command, args, options = {}) {
@@ -184,7 +200,208 @@ function desktopView() {
     stored: preferences().read(),
     secrets: identity ? identity.secrets : {},
     version: typeof app.getVersion === "function" ? app.getVersion() : "",
+    update: desktopUpdater ? desktopUpdater.status() : null,
   });
+}
+
+function noteWindowHidden() {
+  if (hiddenSince == null) hiddenSince = Date.now();
+}
+
+function noteWindowShown() {
+  hiddenSince = null;
+}
+
+function desktopStateDir() {
+  return path.join(app.getPath("userData"), "desktop-state");
+}
+
+async function composerHasDraft() {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return false;
+  try {
+    const draft = await win.webContents.executeJavaScript(
+      `(() => {
+        const box = document.querySelector(".composer-bar textarea");
+        const text = box && typeof box.value === "string" ? box.value.trim() : "";
+        const images = document.querySelectorAll(".composer-image").length;
+        return Boolean(text || images);
+      })()`,
+      true,
+    );
+    return draft === true;
+  } catch {
+    return true;
+  }
+}
+
+async function runtimeJson(route, init) {
+  if (!backend || backend.phase() !== "ready") return null;
+  const response = await fetch(`http://127.0.0.1:${backend.port()}${route}`, init);
+  if (!response.ok) return null;
+  return response.json();
+}
+
+async function fetchBusy() {
+  try {
+    const body = await runtimeJson("/api/desktop/runtime/busy");
+    return body && typeof body === "object" ? body : { busy: true };
+  } catch {
+    return { busy: true };
+  }
+}
+
+async function holdForUpdate() {
+  try {
+    if (!backend || backend.phase() !== "ready") return null;
+    const response = await fetch(`http://127.0.0.1:${backend.port()}/api/desktop/runtime/hold-for-update`, {
+      method: "POST",
+    });
+    if (!response.ok) return null;
+    return response.json();
+  } catch {
+    return null;
+  }
+}
+
+async function releaseHold(token) {
+  if (!backend || backend.phase() !== "ready") return false;
+  const response = await fetch(`http://127.0.0.1:${backend.port()}/api/desktop/runtime/release-update-hold`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ hold_token: token }),
+  });
+  return response.ok;
+}
+
+async function userIsAway() {
+  let idleMs = 0;
+  let locked = screenLocked;
+  try {
+    idleMs = powerMonitor.getSystemIdleTime() * 1000;
+    if (typeof powerMonitor.getSystemIdleState === "function") {
+      locked = locked || powerMonitor.getSystemIdleState(1) === "locked";
+    }
+  } catch {
+    idleMs = 0;
+  }
+  return userAway({
+    hiddenForMs: hiddenSince == null ? 0 : Date.now() - hiddenSince,
+    locked,
+    idleMs,
+    hasDraft: await composerHasDraft(),
+  });
+}
+
+async function stopForUpdate() {
+  leaving = true;
+  stopping = true;
+  await quitRunningChildren({ worker, backend });
+}
+
+function readQuietLaunch() {
+  if (quietLaunch) return quietLaunch;
+  if (!quietRecord) quietRecord = createQuietRecord(path.join(app.getPath("userData"), "update-when-quiet.json"));
+  quietLaunch = launchAfter(quietRecord, {
+    version: typeof app.getVersion === "function" ? app.getVersion() : "",
+  });
+  return quietLaunch;
+}
+
+function ensureQuietInstaller() {
+  if (quietInstaller) return quietInstaller;
+  const launched = readQuietLaunch();
+  quietInstaller = createQuietInstaller({
+    record: quietRecord,
+    updater: desktopUpdater,
+    canInstall: () => app.isPackaged === true && desktopUpdater && desktopUpdater.allowed() === true,
+    currentVersion: () => (typeof app.getVersion === "function" ? app.getVersion() : ""),
+    fetchBusy,
+    workerIdle: () => workerIdle(desktopStateDir()),
+    hasDraft: composerHasDraft,
+    userAway: userIsAway,
+    windowVisible: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() === true),
+    holdForUpdate,
+    releaseHold,
+    releaseLock: () => instance.release(),
+    stopAllForQuit: stopForUpdate,
+    silentBlocked: launched.silentBlocked === true,
+    log(line) {
+      appendCappedLog(path.join(logsDir(), "updater.log"), redact(String(line)));
+    },
+  });
+  return quietInstaller;
+}
+
+function startDesktopUpdates() {
+  if (desktopUpdater) return;
+  const launch = readQuietLaunch();
+  desktopUpdater = createDesktopUpdater({
+    packaged: app.isPackaged === true,
+    execPath: process.execPath,
+    env: process.env,
+    readSettings: () => preferences().read(),
+    silentBlocked: launch.silentBlocked === true,
+    onReady() {
+      if (quietInstaller) quietInstaller.look().catch(() => {});
+    },
+    log(line) {
+      appendCappedLog(path.join(logsDir(), "updater.log"), redact(String(line)));
+    },
+  });
+  desktopUpdater.start();
+  ensureQuietInstaller();
+  try {
+    powerMonitor.on("lock-screen", () => {
+      screenLocked = true;
+      if (quietInstaller) quietInstaller.look().catch(() => {});
+    });
+    powerMonitor.on("unlock-screen", () => {
+      screenLocked = false;
+    });
+  } catch {
+    screenLocked = false;
+  }
+  if (!quietTimer) {
+    quietTimer = setInterval(() => {
+      if (quietInstaller) quietInstaller.look().catch(() => {});
+    }, LOOK_EVERY_MS);
+    quietTimer.unref?.();
+  }
+}
+
+async function checkForUpdatesFromUi() {
+  if (!desktopUpdater) startDesktopUpdates();
+  await desktopUpdater.check({ manual: true });
+  return desktopView();
+}
+
+async function restartAndUpdateFromUi({ interrupt } = {}) {
+  if (!desktopUpdater) startDesktopUpdates();
+  const installer = ensureQuietInstaller();
+  if (!desktopUpdater.ready()) {
+    await desktopUpdater.check({ manual: true });
+  }
+  if (!desktopUpdater.ready()) return { started: false, reason: "not-ready" };
+  let force = interrupt === true;
+  if (!force) {
+    const preview = await installer.restartAndUpdate({ interrupt: false });
+    if (preview.started) return preview;
+    if (preview.needsConfirm !== true) return preview;
+    const asked = await dialog.showMessageBox({
+      type: "question",
+      buttons: ["等待空闲后更新", "中断并立即更新", "取消"],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+      title: "立即重启并更新",
+      message: "当前有任务正在执行，可选择等待完成后自动更新，或确认中断后立即更新。",
+    });
+    if (!asked || asked.response === 2) return { started: false, reason: "cancelled" };
+    if (asked.response === 0) return { started: false, reason: "wait" };
+    force = true;
+  }
+  return installer.restartAndUpdate({ interrupt: force });
 }
 
 function notifier() {
@@ -251,12 +468,26 @@ function ensureTray() {
         showStart(true);
       },
       onCheckUpdate() {
-        dialog.showMessageBox({
-          type: "info",
-          buttons: ["关闭"],
-          title: "检查更新",
-          message: "无法检查更新",
-        });
+        checkForUpdatesFromUi()
+          .then((view) => {
+            dialog.showMessageBox({
+              type: "info",
+              buttons: ["关闭"],
+              title: "检查更新",
+              message: view.updateMessage || "检查更新完成",
+            });
+          })
+          .catch(() => {
+            dialog.showMessageBox({
+              type: "info",
+              buttons: ["关闭"],
+              title: "检查更新",
+              message: "无法检查更新",
+            });
+          });
+      },
+      onRestartAndUpdate() {
+        restartAndUpdateFromUi().catch(() => {});
       },
       onResetPassword() {
         if (!identity) return;
@@ -283,7 +514,10 @@ function openMain(origin, reveal) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     const current = mainWindow.webContents.getURL();
     if (!current.startsWith(origin)) mainWindow.loadURL(origin);
-    if (show) activateExistingWindow([mainWindow]);
+    if (show) {
+      activateExistingWindow([mainWindow]);
+      noteWindowShown();
+    }
     if (show && startWindow && !startWindow.isDestroyed()) startWindow.close();
     return;
   }
@@ -307,21 +541,33 @@ function openMain(origin, reveal) {
       win: mainWindow,
       platform: process.platform,
     });
-    if (result.hidden) noteTrayHint();
+    if (result.hidden) {
+      noteTrayHint();
+      noteWindowHidden();
+    }
+  });
+  mainWindow.on("show", () => {
+    noteWindowShown();
   });
   mainWindow.on("closed", () => {
     mainWindow = null;
+    noteWindowHidden();
   });
   watchSessionEnd(mainWindow);
-  if (!show) hideToTray(mainWindow, process.platform);
+  if (!show) {
+    hideToTray(mainWindow, process.platform);
+    noteWindowHidden();
+  }
   mainWindow.once("ready-to-show", () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (shouldReveal(reveal)) {
       activateExistingWindow([mainWindow]);
+      noteWindowShown();
       if (startWindow && !startWindow.isDestroyed()) startWindow.close();
       return;
     }
     hideToTray(mainWindow, process.platform);
+    noteWindowHidden();
   });
   mainWindow.loadURL(origin);
 }
@@ -543,6 +789,13 @@ ipcMain.handle("desktop-open-logs", () => {
 
 ipcMain.handle("desktop-settings-get", () => desktopView());
 
+ipcMain.handle("desktop-check-update", async () => {
+  await checkForUpdatesFromUi();
+  return desktopView();
+});
+
+ipcMain.handle("desktop-restart-and-update", async () => restartAndUpdateFromUi());
+
 ipcMain.handle("desktop-settings-login", (_event, openAtLogin) => {
   setLoginItem({
     app,
@@ -656,6 +909,7 @@ if (!instance.acquire()) {
       windowsToastOff = off;
     });
     ensureTray();
+    startDesktopUpdates();
     return boot();
   }).catch((error) => {
     failed = true;
@@ -668,6 +922,7 @@ async function boot() {
   if (booting) return;
   booting = true;
   background = initialWindows(process.argv).background;
+  if (readQuietLaunch().hidden === true) background = true;
   bootStarted = Date.now();
   if (!background) showStart();
   if (!ticking) {

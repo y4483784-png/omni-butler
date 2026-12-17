@@ -11,11 +11,15 @@ const DEFAULTS = {
 
 function normalize(parsed) {
   const source = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  return {
+  const next = {
     openAtLogin: source.openAtLogin === true,
     notifications: source.notifications !== false,
     trayHintShown: source.trayHintShown === true,
   };
+  if (typeof source.updateFeedUrl === "string" && source.updateFeedUrl.trim()) {
+    next.updateFeedUrl = source.updateFeedUrl.trim();
+  }
+  return next;
 }
 
 function createSettingsStore(file, io = fs) {
@@ -55,18 +59,21 @@ function createSettingsStore(file, io = fs) {
   return { read, write };
 }
 
-function publicDesktopSettings({ stored, secrets, version }) {
+const UPDATE_STATES = new Set(["unknown", "idle", "available", "ready"]);
+
+function publicDesktopSettings({ stored, secrets, version, update }) {
   const secret = secrets && typeof secrets === "object" ? secrets : {};
   const saved = stored && typeof stored === "object" ? stored : {};
+  const live = update && typeof update === "object" ? update : {};
   return {
     openAtLogin: saved.openAtLogin === true,
     notifications: saved.notifications !== false,
     llmBaseUrl: typeof secret.LLM_BASE_URL === "string" ? secret.LLM_BASE_URL : "",
     apiKeySet: typeof secret.LLM_API_KEY === "string" && secret.LLM_API_KEY.length > 0,
     version: typeof version === "string" ? version : "",
-    updateState: "unknown",
-    updateCheckedAt: null,
-    updateMessage: "",
+    updateState: UPDATE_STATES.has(live.updateState) ? live.updateState : "unknown",
+    updateCheckedAt: typeof live.updateCheckedAt === "string" ? live.updateCheckedAt : null,
+    updateMessage: typeof live.updateMessage === "string" ? live.updateMessage : "",
   };
 }
 
