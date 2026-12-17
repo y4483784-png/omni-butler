@@ -54,6 +54,9 @@ def anchors() -> None:
     pty = registry.find("if use_pty and log is None:")
     pipe = registry.find("log = directory / f\"{session.id}.log\"", pty)
     require(pty >= 0 and pipe > pty, "a non-PTY command does not open its log after the PTY attempt")
+    pipe_body = between(registry, "log = directory / f\"{session.id}.log\"", "def adopt_local")
+    require("popen_detached" in pipe_body, "a persistent pipe task does not use popen_detached")
+    require("windows_hide_flags" not in pipe_body, "a persistent pipe task still passes windows_hide_flags")
     require("append_pty_sidecar" in registry, "a live PTY does not keep a sidecar")
     sidecar = read("packages/hermes_basic_tools/vendor/terminal_backends/process_registry_output_log.py")
     sidecar_body = sidecar[sidecar.find("def append_pty_sidecar") :]

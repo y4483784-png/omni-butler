@@ -299,3 +299,43 @@ def test_a_crashed_confirm_is_not_written_again(tmp_path: Path, monkeypatch: pyt
     assert len(finish) == 1
     assert finish[0]["tool_result"] == LOST_RESULT
     assert not any(path.endswith("/work/finish") for path, _body in posts)
+
+
+def test_a_confirm_armed_before_inflight_is_reported_lost_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DESKTOP_DEVICE_ID", "4")
+    target = tmp_path / "out.txt"
+    state = tmp_path / "state"
+    posts: list[tuple[str, dict]] = []
+
+    class Transport:
+        def post(self, path: str, body: dict) -> dict:
+            posts.append((path, dict(body)))
+            if path.endswith("/commit"):
+                return {
+                    "kind": "already_armed",
+                    "request_id": "req-before-inflight",
+                    "device_id": 4,
+                    "action": "write_file",
+                    "arguments": {"path": str(target), "content": "should-not-land"},
+                    "task_run_id": None,
+                    "tool_call_id": "call-lost",
+                }
+            return {"kind": "finished"}
+
+    offer = parse_confirm(
+        '{"confirm_token":"tok","action":"write_file","fingerprint":"abc"}\n'
+    )
+    assert offer is not None
+    first = execute_confirmed(offer, directory=state, transport=Transport())
+    assert first["ok"] is True
+    assert first["kind"] == "finished"
+    assert target.exists() is False
+    finish = [body for path, body in posts if path.endswith("/finish")]
+    assert len(finish) == 1
+    assert finish[0]["tool_result"] == LOST_RESULT
+
+    second = execute_confirmed(offer, directory=state, transport=Transport())
+    assert second["kind"] == "already_armed"
+    assert second["ok"] is True
+    assert target.exists() is False
+    assert [path for path, _body in posts].count("/api/desktop/finish") == 1

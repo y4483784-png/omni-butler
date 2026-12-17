@@ -13,7 +13,7 @@ from desktop import path_guard
 from desktop.parent_watch import start_parent_watch
 from desktop.file_state_disk import load as load_file_state
 from desktop.file_state_disk import save as save_file_state
-from desktop.result_outbox import ack, begin_inflight, recover, store_pending
+from desktop.result_outbox import LOST_RESULT, ack, begin_inflight, recover, store_pending
 
 _READONLY = frozenset({"read_file", "search_files"})
 _PROCESS_READ = frozenset({"list", "poll", "log", "wait"})
@@ -33,6 +33,7 @@ def configure_stdio() -> None:
 _CONFIRM = frozenset({"write_file", "patch", "terminal", "process_manage"})
 _POLL_SECONDS = 2.0
 _FILE_STATE_LOCK = threading.Lock()
+_BEGUN: set[str] = set()
 
 
 _gate: DeviceGate | None = None
@@ -416,6 +417,43 @@ def pickup_once(transport, directory: Path) -> bool:
     return True
 
 
+def _remember(request_id: str) -> None:
+    if request_id:
+        _BEGUN.add(request_id)
+
+
+def _confirm_left_behind(directory: Path, request_id: str) -> bool:
+    if not request_id:
+        return False
+    if request_id in _BEGUN:
+        return True
+    return (directory / "inflight" / f"{request_id}.json").is_file() or (
+        directory / "pending-results" / f"{request_id}.json"
+    ).is_file()
+
+
+def _finish_lost(offer: dict, committed: dict, directory: Path, transport) -> dict:
+    request_id = str(committed.get("request_id") or "")
+    action = str(committed.get("action") or offer["action"])
+    arguments = committed.get("arguments") if isinstance(committed.get("arguments"), dict) else {}
+    record = {
+        "request_id": request_id,
+        "channel": "confirm",
+        "action": action,
+        "arguments": arguments,
+        "task_run_id": committed.get("task_run_id"),
+        "tool_call_id": committed.get("tool_call_id"),
+        "device_id": enrolled_device_id(),
+        "confirm_token": offer["confirm_token"],
+        "fingerprint": offer["fingerprint"],
+        "mutating": True,
+    }
+    store_pending(directory, request_id, LOST_RESULT, record)
+    _deliver_confirm(transport, directory, record, LOST_RESULT)
+    _remember(request_id)
+    return {"confirm_token": offer["confirm_token"], "ok": True, "kind": "finished"}
+
+
 def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
     enrolled = enrolled_device_id()
     token = offer["confirm_token"]
@@ -429,12 +467,19 @@ def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
         },
     )
     kind = committed.get("kind")
+    request_id = str(committed.get("request_id") or "")
     if kind != "armed" or committed.get("device_id") != enrolled:
+        if (
+            kind == "already_armed"
+            and committed.get("device_id") == enrolled
+            and request_id
+            and not _confirm_left_behind(directory, request_id)
+        ):
+            return _finish_lost(offer, committed, directory, transport)
         settled = kind in {"already_armed", "finished"}
         return {"confirm_token": token, "ok": settled, "kind": kind or "error"}
     action = str(committed.get("action") or offer["action"])
     arguments = committed.get("arguments") if isinstance(committed.get("arguments"), dict) else {}
-    request_id = str(committed.get("request_id") or "")
     task_raw = committed.get("task_run_id")
     task_id = str(task_raw) if task_raw is not None else "default"
     record = {
@@ -451,6 +496,7 @@ def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
         "started_at": time.time(),
     }
     begin_inflight(directory, record)
+    _remember(request_id)
     denial = path_guard.refusal(action, arguments, allow_roots(), workdir(), task_id=task_id)
     if denial is not None:
         result = json.dumps({"error": denial}, ensure_ascii=False)
@@ -461,6 +507,7 @@ def execute_confirmed(offer: dict, *, directory: Path, transport) -> dict:
     result = _scrub(result, action, str(committed.get("tool_call_id") or request_id))
     store_pending(directory, request_id, result, record)
     _deliver_confirm(transport, directory, record, result)
+    _remember(request_id)
     return {"confirm_token": token, "ok": True, "kind": "finished"}
 
 

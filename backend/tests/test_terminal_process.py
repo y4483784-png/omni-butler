@@ -50,6 +50,84 @@ def test_windows_bash_candidates_drops_stubs_and_keeps_git_bash() -> None:
     assert git_bash in windows_bash_candidates(git_bash, env)
 
 
+def test_bundled_git_bash_outranks_system_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    sys.path.insert(0, str(VENDOR))
+    from pm import shell as pm_shell
+
+    bundled = r"C:\app\resources\mingit\usr\bin\bash.exe"
+    system = r"C:\Program Files\Git\bin\bash.exe"
+    ranked = pm_shell.windows_bash_candidates(
+        None,
+        {"ProgramFiles": r"C:\Program Files", "HERMES_GIT_BASH_PATH": bundled},
+    )
+    assert ranked[0] == bundled
+    assert system in ranked
+    assert ranked.index(bundled) < ranked.index(system)
+    plain = pm_shell.windows_bash_candidates(None, {"ProgramFiles": r"C:\Program Files"})
+    assert bundled not in plain
+    assert system in plain
+
+    monkeypatch.setattr(pm_shell.os, "name", "nt")
+    monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
+    monkeypatch.setenv("HERMES_GIT_BASH_PATH", bundled)
+
+    def starts(path: str) -> bool:
+        return path in {bundled, system}
+
+    monkeypatch.setattr(pm_shell.os.path, "isfile", lambda path: path in {bundled, system})
+    monkeypatch.setattr(pm_shell, "_bash_starts", starts)
+    assert pm_shell.bash() == bundled
+
+    monkeypatch.delenv("HERMES_GIT_BASH_PATH", raising=False)
+    monkeypatch.setattr(pm_shell.os.path, "isfile", lambda path: path == system)
+    assert pm_shell.bash() == system
+
+    monkeypatch.setenv("HERMES_GIT_BASH_PATH", bundled)
+    monkeypatch.setattr(pm_shell.os.path, "isfile", lambda path: path in {bundled, system})
+    monkeypatch.setattr(pm_shell, "_bash_starts", lambda path: path == system)
+    assert pm_shell.bash() == system
+
+
+def test_windows_pipe_spawn_uses_popen_detached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    sys.path.insert(0, str(VENDOR))
+    monkeypatch.setenv("OMNI_DESKTOP_STATE", str(tmp_path))
+    from terminal_backends import process_registry as registry_mod
+    from terminal_backends.process_registry import process_registry
+
+    captured: dict = {}
+
+    def fake_popen(argv, **kwargs):
+        captured["argv"] = argv
+        captured["kwargs"] = kwargs
+        proc = MagicMock()
+        proc.pid = 424242
+        return proc
+
+    monkeypatch.setattr(registry_mod, "_IS_WINDOWS", True)
+    monkeypatch.setattr(registry_mod, "popen_detached", fake_popen)
+    monkeypatch.setattr(process_registry, "_track_started", lambda *args, **kwargs: None)
+    monkeypatch.setattr(process_registry, "_safe_host_start_time", lambda pid: 0)
+    session = process_registry.spawn_local("printf hi", cwd=str(tmp_path), task_id="pipe", use_pty=False)
+    assert session.pid == 424242
+    assert "creationflags" not in captured["kwargs"]
+    assert "start_new_session" not in captured["kwargs"]
+    assert captured["kwargs"]["cwd"] == str(tmp_path)
+    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+
+
+def test_windows_detach_flags_include_breakaway(monkeypatch: pytest.MonkeyPatch) -> None:
+    sys.path.insert(0, str(VENDOR))
+    from hermes_cli import _subprocess_compat as compat
+
+    assert compat.windows_detach_flags() == 0
+    monkeypatch.setattr(compat, "IS_WINDOWS", True)
+    flags = compat.windows_detach_flags()
+    breakaway = compat._CREATE_BREAKAWAY_FROM_JOB
+    assert flags & breakaway == breakaway
+
+
 def test_copied_modules_import_and_the_six_tools_smoke(tmp_path: Path) -> None:
     home = tmp_path / "home"
     notes = tmp_path / "notes"

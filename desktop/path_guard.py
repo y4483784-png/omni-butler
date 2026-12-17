@@ -8,8 +8,12 @@ then requires the resolved path to sit inside one allowed root.
 
 from __future__ import annotations
 
+import ntpath
 import os
+import re
 from typing import NamedTuple
+
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
 
 
 class PathCheck(NamedTuple):
@@ -32,37 +36,63 @@ def _expand_tilde(path: str) -> str:
     return os.path.expanduser(path)
 
 
+def _windows_shaped(path: str) -> bool:
+    text = path or ""
+    return os.name == "nt" or "\\" in text or _DRIVE.match(text) is not None
+
+
+def windows_key(path: str) -> str:
+    if _windows_shaped(path):
+        return ntpath.normpath(path)
+    return path
+
+
+def _path_api(path: str, workdir: str):
+    if _windows_shaped(path) or _windows_shaped(workdir):
+        return ntpath
+    return os.path
+
+
 def resolve_path(path: str, workdir: str) -> str:
     """Expand ``~``, join a relative path to ``workdir``, then realpath.
 
     A missing path uses the nearest existing ancestor's realpath and keeps the
     remaining segments, so ``..`` and a symlink parent cannot leave the root.
     """
-    expanded = _expand_tilde(str(path or ""))
-    if not os.path.isabs(expanded):
-        expanded = os.path.join(workdir, expanded)
-    expanded = os.path.normpath(expanded)
+    raw = str(path or "")
+    base = str(workdir or "")
+    pathmod = _path_api(raw, base)
+    expanded = _expand_tilde(raw)
+    if not pathmod.isabs(expanded):
+        expanded = pathmod.join(base, expanded)
+    expanded = pathmod.normpath(expanded)
     current = expanded
     missing: list[str] = []
     while not os.path.exists(current):
-        parent = os.path.dirname(current)
+        parent = pathmod.dirname(current)
         if parent == current:
             break
-        missing.append(os.path.basename(current))
+        missing.append(pathmod.basename(current))
         current = parent
     if os.path.exists(current):
         resolved = os.path.realpath(current)
         for part in reversed(missing):
-            resolved = os.path.join(resolved, part)
-        return os.path.normpath(resolved)
-    return os.path.normpath(expanded)
+            resolved = pathmod.join(resolved, part)
+        return pathmod.normpath(resolved)
+    return pathmod.normpath(expanded)
 
 
 def _inside(resolved: str, root: str) -> bool:
+    pathmod = _path_api(resolved, root)
+    left = pathmod.normpath(resolved)
+    right = pathmod.normpath(root)
     try:
-        return os.path.commonpath([resolved, root]) == root
+        common = pathmod.commonpath([left, right])
     except ValueError:
         return False
+    if pathmod is ntpath:
+        return ntpath.normcase(common) == ntpath.normcase(right)
+    return common == right
 
 
 def allowed(path: str, roots: list[str], workdir: str) -> bool:
