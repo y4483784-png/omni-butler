@@ -676,6 +676,7 @@ class DesktopDevice(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     token_hash = Column(String, nullable=False)
     label = Column(String, nullable=False)
+    origin = Column(String, nullable=False, default="manual", server_default=text("'manual'"))
     created_at = Column(DateTime, default=_utcnow)
     revoked_at = Column(DateTime, nullable=True)
 

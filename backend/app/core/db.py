@@ -483,6 +483,8 @@ def init_db():
     _sqlite_add_column_if_missing("messages", "citations", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "reasoning", "TEXT")
     _postgres_add_column_if_missing("messages", "reasoning", "TEXT")
+    _sqlite_add_column_if_missing("desktop_devices", "origin", "TEXT NOT NULL DEFAULT 'manual'")
+    _postgres_add_column_if_missing("desktop_devices", "origin", "VARCHAR NOT NULL DEFAULT 'manual'")
     _sqlite_add_column_if_missing("messages", "schedule_card", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "artifact", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "feedback", "TEXT DEFAULT ''")

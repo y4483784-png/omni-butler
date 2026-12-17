@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -74,3 +75,19 @@ def ensure_bootstrap_users(db: Session) -> None:
         )
 
     db.commit()
+
+
+def clear_bootstrap_password_pending() -> None:
+    """Drop the one-time desktop password marker after a successful login.
+
+    The Electron shell writes ``bootstrap_password_pending`` under the data
+    directory. Login removes it. A missing directory or file is a no-op.
+    """
+    root = (settings.omni_data_dir or "").strip()
+    if not root:
+        return
+    path = Path(root) / "bootstrap_password_pending"
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return

@@ -326,6 +326,39 @@ def lock_task_work(db: Session, task_run_id: int) -> list[DesktopWorkItem]:
     )
 
 
+def release_cancelled_items(db: Session, items: list[DesktopWorkItem]) -> list[int]:
+    """Close parked calls for work that was just cancelled, and return tasks that can resume.
+
+    A cancelled work row leaves the tool call in ``awaiting_desktop`` and the job in
+    ``waiting_resource``. Those calls are cancelled here. A job whose calls are all
+    terminal is marked ``continuation_due`` so dispatch can leave the wait.
+    """
+    touched: dict[int, int] = {}
+    for item in items:
+        call_row = db.get(ToolCall, item.tool_call_pk)
+        if call_row is None or call_row.state != CallState.AWAITING_DESKTOP.value:
+            continue
+        try:
+            _write_call_result(db, item, UNAVAILABLE, cancel=True)
+        except IllegalPhase:
+            db.rollback()
+            raise
+        if call_row.state == CallState.CANCELLED.value:
+            touched[int(item.task_run_id)] = int(item.user_id)
+    wake: list[int] = []
+    for task_id, user_id in touched.items():
+        job = db.get(TaskRun, task_id)
+        if job is None or job.kind != "job" or job.status != "waiting_resource":
+            continue
+        if int(job.user_id) != int(user_id):
+            continue
+        if not _all_terminal(db, task_id):
+            continue
+        job.continuation_due = True
+        wake.append(task_id)
+    return wake
+
+
 def cancel_task_work(db: Session, task_run_id: int) -> None:
     for item in lock_task_work(db, task_run_id):
         if item.status not in {"queued", "claimed"}:

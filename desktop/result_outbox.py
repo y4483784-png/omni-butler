@@ -5,7 +5,19 @@ import sys
 from pathlib import Path
 from typing import Any
 
-_ROOT = Path(__file__).resolve().parents[1]
+def _resource_root() -> Path:
+    import os
+
+    resource = os.environ.get("OMNI_RESOURCE_DIR", "").strip()
+    if resource:
+        return Path(resource)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        return Path(meipass)
+    return Path(__file__).resolve().parents[1]
+
+
+_ROOT = _resource_root()
 _VENDOR = _ROOT / "packages" / "hermes_basic_tools" / "vendor"
 _SHIMS = _ROOT / "packages" / "hermes_basic_tools" / "shims"
 for _path in (str(_SHIMS), str(_VENDOR)):
