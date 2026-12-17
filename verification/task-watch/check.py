@@ -51,7 +51,7 @@ def between(text: str, start: str, end: str) -> str:
 
 
 def anchors() -> None:
-    watchdog = read("backend/app/tasks/watchdog.py")
+    watchdog = read("backend/app/tasks/watchdog_body.py")
     effect = between(watchdog, "_EFFECT: dict[str, str] = {", "def _validate_effect")
     require('"running": "stop"' in effect, "running is not the only timed status")
     require('"waiting_person": "leave"' in effect, "waiting on a person is a stall")

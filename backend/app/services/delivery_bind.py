@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -143,6 +143,14 @@ def ensure_delivery(db: Session, *, task_run_id: int) -> str | None:
     found = current_delivery()
     if found:
         return found
+    if (settings.task_runner_mode or "").strip().lower() == "inprocess":
+        publish_incarnation()
+        return insert_delivery(
+            db,
+            request_id=f"inproc-{uuid4().hex}",
+            pid=os.getpid(),
+            task_run_id=task_run_id,
+        )
     if not settings.celery_task_always_eager:
         return None
     publish_incarnation()
@@ -152,6 +160,29 @@ def ensure_delivery(db: Session, *, task_run_id: int) -> str | None:
         pid=os.getpid(),
         task_run_id=task_run_id,
     )
+
+
+def reconcile_stale_deliveries(db: Session, current_incarnation: str) -> int:
+    """Mark deliveries left open by a previous process incarnation.
+
+    Rows for the incarnation just published are left alone. Running this
+    before HTTP and the in-process watchdog lets ``exited_at is not None``
+    stay the only liveness check.
+    """
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    result = db.execute(
+        update(TaskDelivery)
+        .where(TaskDelivery.exited_at.is_(None))
+        .where(
+            or_(
+                TaskDelivery.worker_incarnation.is_(None),
+                TaskDelivery.worker_incarnation != str(current_incarnation),
+            )
+        )
+        .values(exited_at=now, exitcode="startup_reconcile:incarnation_changed")
+    )
+    db.commit()
+    return int(result.rowcount or 0)
 
 
 def mint_for_request(db: Session, request, pid: int, task_run_id: int | None) -> str:

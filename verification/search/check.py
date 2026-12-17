@@ -158,7 +158,7 @@ def require_executor_calls() -> None:
             len(assigned) == 1 and _executor_choice(assigned[0]),
             f"{name} no longer calls resolve_executor for a job",
         )
-    request = _function(_parse("backend/app/tasks/job.py"), "_request")
+    request = _function(_parse("backend/app/tasks/job_body.py"), "_request")
     names = [_call_name(node) for node in ast.walk(request) if isinstance(node, ast.Call)]
     require("resolve_executor" in names, "the job request no longer calls resolve_executor")
     require("resolve" not in names, "the job request calls resolve")
@@ -404,7 +404,7 @@ def anchors() -> None:
     execute = between(web, "def execute_web(", "def execute_web_fetch(")
     require("deepseek_search(" in execute, "execute_web does not call deepseek_search")
     require("_web_search_url" not in execute, "execute_web contains _web_search_url")
-    job = read("backend/app/tasks/job.py")
+    job = read("backend/app/tasks/job_body.py")
     require("_web_search_url" not in job, "job.py contains _web_search_url")
     module = read("backend/app/services/deepseek_search.py")
     require("localization" not in module, "deepseek search sends localization")

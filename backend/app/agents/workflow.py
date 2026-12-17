@@ -828,6 +828,13 @@ def run_agent_workflow(
     )
     g.add_edge("answer_node", END)
 
+    from app.agents.tools.registry import disabled_tool_names
+
+    hidden = disabled_tool_names()
+    pending = [name for name in list(assignment.pending_tools) if name not in hidden]
+    next_tool = assignment.next_tool
+    if next_tool in hidden:
+        next_tool = pending.pop(0) if pending else None
     try:
         out = g.compile().invoke(
             {
@@ -843,13 +850,13 @@ def run_agent_workflow(
                 "surface": coerce_surface(surface),
                 "pending_calendar": pending_calendar,
                 "context": ctx_state,
-                "next_tool": assignment.next_tool,
-                "pending_tools": list(assignment.pending_tools),
+                "next_tool": next_tool,
+                "pending_tools": pending,
                 "needs_freshness": assignment.needs_freshness,
-                "needs_kb": assignment.needs_kb,
+                "needs_kb": bool(assignment.needs_kb) and "kb" not in hidden,
                 "needs_web": assignment.needs_web,
                 "needs_calendar": assignment.needs_calendar,
-                "needs_sandbox": assignment.needs_sandbox,
+                "needs_sandbox": bool(assignment.needs_sandbox) and "sandbox" not in hidden,
                 "forced": assignment.forced,
                 "intent": assignment.intent,
                 "iteration": 1,

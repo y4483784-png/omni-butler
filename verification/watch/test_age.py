@@ -83,7 +83,7 @@ class WatchAgeTests(unittest.TestCase):
         self.assertEqual(check.probe_kind("TRUE"), "unknown")
 
     def test_source_map_matches_the_watchdog(self) -> None:
-        watchdog = (ROOT / "backend/app/tasks/watchdog.py").read_text(encoding="utf-8")
+        watchdog = (ROOT / "backend/app/tasks/watchdog_body.py").read_text(encoding="utf-8")
         self.assertNotIn("created_at", watchdog)
         self.assertIn('"running": "leave"', watchdog)
         self.assertIn("stamp is not None", watchdog)
@@ -97,7 +97,7 @@ class WatchAgeTests(unittest.TestCase):
     def test_source_anchor_rejects_a_created_at_read(self) -> None:
         check = load_check()
         original = check.read
-        watchdog = original("backend/app/tasks/watchdog.py")
+        watchdog = original("backend/app/tasks/watchdog_body.py")
         mutated = watchdog.replace(
             "stamp = row.last_progress_at",
             "stamp = row.last_progress_at or row.created_at",
@@ -105,7 +105,7 @@ class WatchAgeTests(unittest.TestCase):
         )
 
         def read(relative: str) -> str:
-            if relative == "backend/app/tasks/watchdog.py":
+            if relative == "backend/app/tasks/watchdog_body.py":
                 return mutated
             return original(relative)
 

@@ -109,9 +109,11 @@ def _apply_availability(
 ) -> RouterDecision:
     """Objective clamps only — never override LLM with keyword heuristics."""
     data = d.model_dump()
-    if not has_kb_docs:
+    from app.core.config import settings
+
+    if not has_kb_docs or not settings.kb_enabled:
         data["needs_kb"] = False
-    if not has_tabular_docs:
+    if not has_tabular_docs or not settings.sandbox_enabled:
         data["needs_sandbox"] = False
     return RouterDecision.model_validate(data)
 

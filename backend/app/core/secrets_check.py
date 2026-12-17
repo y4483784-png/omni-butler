@@ -22,7 +22,10 @@ def insecure_secret_findings() -> list[str]:
     hits: list[str] = []
     if (settings.secret_key or "").strip() in ("", _DEFAULT_SECRET):
         hits.append("SECRET_KEY")
-    if (settings.s3_access_key, settings.s3_secret_key) == (_DEFAULT_MINIO, _DEFAULT_MINIO):
+    if settings.storage_backend == "s3" and (settings.s3_access_key, settings.s3_secret_key) == (
+        _DEFAULT_MINIO,
+        _DEFAULT_MINIO,
+    ):
         hits.append("MinIO minioadmin")
     url = (settings.database_url or "").lower()
     if "://omni:omni@" in url or "://omni_app:omni@" in url:

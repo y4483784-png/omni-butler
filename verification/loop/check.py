@@ -318,7 +318,7 @@ def anchors() -> None:
     for banned in ("release_hold", "issue_schedule_claim", "publish_schedule_claim"):
         require(banned not in cards, f"open_cards calls {banned}")
     require_confirm_assignment(loop)
-    job = read("backend/app/tasks/job.py")
+    job = read("backend/app/tasks/job_body.py")
     require_save_before_execute(job)
     require_pending_before_invoke(loop, job)
 

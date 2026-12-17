@@ -9,6 +9,16 @@ from app.services.data_analysis import run_analysis
 
 
 def execute_sandbox(ctx: ToolContext, _args: dict) -> ToolResult:
+    from app.core.config import settings
+
+    if not settings.sandbox_enabled:
+        return ToolResult(
+            ok=False,
+            evidence=[],
+            thinking_steps=["数据分析沙箱已关闭"],
+            direct_answer="数据分析沙箱已关闭",
+            risk="high",
+        )
     steps = [f"第 {ctx.iteration} 轮：数据分析沙箱"]
     feedback = ""
     prior_ir = None

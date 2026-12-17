@@ -445,6 +445,16 @@ def _publish_run(db: Session, task_run_id: int, token: str) -> None:
     row = db.get(TaskRun, int(task_run_id))
     if row is None or row.dispatch_token != token:
         return
+    if (settings.task_runner_mode or "").strip().lower() == "inprocess":
+        from app.tasks.inproc_runner import submit_run_job
+
+        submit_run_job(
+            int(row.id),
+            str(row.dispatch_token),
+            int(row.dispatch_epoch or 0),
+            int(row.intent_version or 1),
+        )
+        return
     from app.tasks.job import run_job
 
     run_job.delay(

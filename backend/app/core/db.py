@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import random
 import re
 import time
@@ -142,6 +143,13 @@ def sqlite_file_url(path) -> str:
     return URL.create("sqlite", database=str(path)).render_as_string(hide_password=False)
 
 
+class _SnapshotDeque(collections.deque):
+    """Iterate a copy so a listener can remove itself during dispatch."""
+
+    def __iter__(self):
+        return iter([self[index] for index in range(len(self))])
+
+
 def begin_immediate(session: Session) -> None:
     bind = session.get_bind()
     if bind is None or bind.dialect.name != "sqlite":
@@ -170,6 +178,7 @@ def begin_immediate(session: Session) -> None:
         if done:
             return
         done = True
+        event.remove(session, "after_transaction_end", _restore)
         try:
             raw.isolation_level = ""
         except Exception:
@@ -177,6 +186,10 @@ def begin_immediate(session: Session) -> None:
         session.info.pop("sqlite_immediate", None)
 
     event.listen(session, "after_transaction_end", _restore)
+    bucket = session.dispatch.after_transaction_end
+    live = bucket.listeners
+    if isinstance(live, collections.deque) and not isinstance(live, _SnapshotDeque):
+        bucket.listeners = _SnapshotDeque(live)
 
 
 def run_with_sqlite_retry(fn, *, session=None):

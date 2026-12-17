@@ -441,3 +441,20 @@ def test_begin_immediate_is_postgres_noop():
     begin_immediate(session)
     assert "sqlite_immediate" not in session.info
     assert session.connected is False
+
+
+def test_begin_immediate_drops_the_restore_listener(tmp_path):
+    file_engine = _file_engine(tmp_path / "listener.db")
+    ProbeBase.metadata.create_all(file_engine)
+    db = sessionmaker(bind=file_engine, autoflush=False, autocommit=False)()
+    try:
+        before = len(db.dispatch.after_transaction_end.listeners)
+        for name in ("one", "two", "three"):
+            begin_immediate(db)
+            db.add(Probe(name=name))
+            db.commit()
+            assert "sqlite_immediate" not in db.info
+        assert len(db.dispatch.after_transaction_end.listeners) == before
+    finally:
+        db.close()
+        file_engine.dispose()

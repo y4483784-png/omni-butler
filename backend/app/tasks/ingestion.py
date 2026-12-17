@@ -5,16 +5,36 @@ from __future__ import annotations
 import logging
 import uuid
 
-from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.db import SessionLocal, maintenance_session, set_rls_context
 from app.models.models import Document
 from app.rag.ingestion import ingest_document, recover_stale_ingests, utc_naive
-from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+_bound = False
+
+
+def bind_celery(celery_app) -> None:
+    """Register ingest tasks. Importing this module does not import Celery."""
+    global _bound, ingest_document_task, recover_stale_ingests_task
+    if _bound:
+        return
+    ingest_document_task = celery_app.task(
+        bind=True,
+        name="app.tasks.ingestion.ingest_document_task",
+        queue="ingest",
+        acks_late=True,
+        reject_on_worker_lost=True,
+        soft_time_limit=settings.celery_ingest_soft_time_limit,
+        time_limit=settings.celery_ingest_time_limit,
+    )(ingest_document_task)
+    recover_stale_ingests_task = celery_app.task(
+        name="app.tasks.ingestion.recover_stale_ingests_task",
+        queue="maintenance",
+    )(recover_stale_ingests_task)
+    _bound = True
 
 
 def enqueue_document_ingest(db: Session, doc: Document) -> bool:
@@ -27,6 +47,8 @@ def enqueue_document_ingest(db: Session, doc: Document) -> bool:
     doc.ingest_started_at = None
     db.commit()
     db.refresh(doc)
+    from app.tasks.celery_app import celery_app  # noqa: F401  (registers tasks)
+
     try:
         ingest_document_task.apply_async(
             args=[doc.id, doc.user_id],
@@ -65,15 +87,6 @@ def _lookup_document_user_id(doc_id: int) -> int | None:
         db.close()
 
 
-@celery_app.task(
-    bind=True,
-    name="app.tasks.ingestion.ingest_document_task",
-    queue="ingest",
-    acks_late=True,
-    reject_on_worker_lost=True,
-    soft_time_limit=settings.celery_ingest_soft_time_limit,
-    time_limit=settings.celery_ingest_time_limit,
-)
 def ingest_document_task(self, doc_id: int, user_id: int | None = None) -> dict:
     """Claim and ingest one document.
 
@@ -82,6 +95,8 @@ def ingest_document_task(self, doc_id: int, user_id: int | None = None) -> dict:
 
     Set tenant GUC *before* UPDATE/GET: otherwise FORCE RLS yields missing.
     """
+    from celery.exceptions import SoftTimeLimitExceeded
+
     task_id = str(self.request.id or "")
     uid = int(user_id) if user_id is not None else _lookup_document_user_id(doc_id)
     if uid is None:
@@ -146,10 +161,6 @@ def ingest_document_task(self, doc_id: int, user_id: int | None = None) -> dict:
         db.close()
 
 
-@celery_app.task(
-    name="app.tasks.ingestion.recover_stale_ingests_task",
-    queue="maintenance",
-)
 def recover_stale_ingests_task() -> int:
     db = maintenance_session()
     try:
