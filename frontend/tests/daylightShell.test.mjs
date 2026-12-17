@@ -99,6 +99,11 @@ test("chat keeps the composer contract and gates the knowledge base", () => {
   assert.match(chat, /switchComposerSession\(composerRef\.current\)/);
   assert.match(chat, /data-mode="desktop"/);
   assert.match(chat, /stopChatStream\(sessionId\)/);
+  const composer = chat.slice(chat.indexOf('className="composer composer-bar"'));
+  const attachAt = composer.indexOf('className="attach-btn"');
+  const areaAt = composer.indexOf("<textarea");
+  const sendAt = composer.indexOf('className="send-btn"');
+  assert.ok(attachAt >= 0 && attachAt < areaAt && areaAt < sendAt);
   const gated = chat.match(/\{kbEnabled \? \(([\s\S]*?)\) : null\}/);
   assert.ok(gated);
   assert.match(gated[1], /管理文档/);
@@ -124,6 +129,8 @@ test("daylight tokens and shell rules replace the blue glass theme", () => {
   assert.match(css, /\.row\.assistant \.bubble\s*\{[^}]*background:\s*var\(--ob-bg-bubble\)/);
   const narrow = css.match(/@media \(max-width: 979px\) \{([\s\S]*?)\n\}/);
   assert.ok(narrow);
-  assert.doesNotMatch(narrow[1], /display:\s*none/);
-  assert.match(narrow[1], /flex-direction:\s*column/);
+  assert.match(narrow[1], /display:\s*none/);
+  assert.match(narrow[1], /\.artifacts/);
+  assert.match(narrow[1], /\.kb-panel/);
+  assert.doesNotMatch(narrow[1], /flex-direction:\s*column/);
 });

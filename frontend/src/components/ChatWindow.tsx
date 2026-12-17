@@ -261,8 +261,8 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             }}
           />
         ))}
-        <div ref={endRef} />
         </div>
+        <div ref={endRef} />
       </div>
       <div className="composer-wrap">
         {pending.length > 0 ? (
@@ -279,6 +279,20 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
         ) : null}
         {imageError ? <p className="composer-image-error">{imageError}</p> : null}
         <div className="composer composer-bar" data-composer={multi ? "multi" : "single"}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            multiple
+            hidden
+            onChange={(event) => {
+              addFiles(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          <button type="button" className="attach-btn" aria-label="添加图片" onClick={() => fileRef.current?.click()}>
+            <AttachIcon />
+          </button>
           <textarea
             value={input}
             maxLength={MAX_CHARS}
@@ -297,20 +311,6 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               }
             }}
           />
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/jpeg,image/png,image/gif,image/webp"
-            multiple
-            hidden
-            onChange={(event) => {
-              addFiles(event.target.files);
-              event.target.value = "";
-            }}
-          />
-          <button type="button" className="attach-btn" aria-label="添加图片" onClick={() => fileRef.current?.click()}>
-            <AttachIcon />
-          </button>
           {busy ? (
             <button type="button" className="send-btn is-stop" aria-label="停止" onClick={() => stopChatStream(sessionId)}>
               <StopIcon />

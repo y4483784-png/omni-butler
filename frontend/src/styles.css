@@ -1330,17 +1330,10 @@ a.cite-link:hover { text-decoration: underline; }
 }
 
 @media (max-width: 979px) {
-  .app.with-artifact .workspace,
-  .app.with-kb .workspace {
-    flex-direction: column;
-  }
-  .app.with-artifact .artifacts,
+  .artifacts,
+  .kb-panel,
   .app.with-kb .kb-panel {
-    width: 100%;
-    height: min(42vh, 320px);
-    flex: 0 0 auto;
-    border-left: none;
-    border-top: 1px solid var(--ob-line);
+    display: none;
   }
 }
 
