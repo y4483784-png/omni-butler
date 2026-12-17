@@ -18,6 +18,8 @@ import { ChangePasswordPanel } from "./ChangePasswordPanel";
 import { DevicesPanel } from "./DevicesPanel";
 import { AuditPanel } from "./AuditPanel";
 import { groupSessions } from "../utils/sessionGroups";
+import { isDesktopShell } from "../desktop/bridge";
+import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 
 type Props = {
   user: AuthUser;
@@ -40,6 +42,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
   const [adminOpen, setAdminOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -200,6 +203,11 @@ export function SessionSidebar({ user, onLogout }: Props) {
         <button type="button" className="sidebar-link" onClick={() => setDevicesOpen(true)}>
           设备
         </button>
+        {isDesktopShell() ? (
+          <button type="button" className="sidebar-link" onClick={() => setDesktopOpen(true)}>
+            桌面设置
+          </button>
+        ) : null}
         {user.is_admin ? (
           <button type="button" className="sidebar-link" onClick={() => setAdminOpen(true)}>
             用户
@@ -247,6 +255,15 @@ export function SessionSidebar({ user, onLogout }: Props) {
       {adminOpen ? <UserAdminPanel onClose={() => setAdminOpen(false)} /> : null}
       {passwordOpen ? <ChangePasswordPanel onClose={() => setPasswordOpen(false)} /> : null}
       {devicesOpen ? <DevicesPanel onClose={() => setDevicesOpen(false)} /> : null}
+      {desktopOpen && isDesktopShell() ? (
+        <DesktopSettingsPanel
+          onClose={() => setDesktopOpen(false)}
+          onOpenDevices={() => {
+            setDesktopOpen(false);
+            setDevicesOpen(true);
+          }}
+        />
+      ) : null}
       {auditOpen ? <AuditPanel onClose={() => setAuditOpen(false)} /> : null}
     </aside>
   );

@@ -49,7 +49,7 @@ export function MailSendCard({
   if (!mail) return null;
 
   return (
-    <div className="schedule-card">
+    <div className="schedule-card confirm-card">
       <div className="schedule-head">
         <strong>{mail.subject}</strong>
       </div>
@@ -57,7 +57,7 @@ export function MailSendCard({
       {phaseNote ? <div className="schedule-note">{phaseNote}</div> : null}
       {confirmed ? null : (
         <div className="schedule-actions">
-          <button type="button" className="ghost-btn" disabled={posting} onClick={() => void confirm()}>
+          <button type="button" className="btn-primary" disabled={posting} onClick={() => void confirm()}>
             确认发送
           </button>
         </div>

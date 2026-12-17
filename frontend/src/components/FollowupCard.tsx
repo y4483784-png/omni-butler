@@ -46,7 +46,7 @@ export function FollowupCard({
   if (card.status === "needs_paste") {
     const text = Array.isArray(card.checked) ? OFFICIAL_PASTE : NEEDS_PASTE;
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <p>{text}</p>
       </div>
     );
@@ -55,7 +55,7 @@ export function FollowupCard({
   if (card.status === "needs_consent") {
     const text = card.consent === "meet" ? MEET_CONSENT : ATTACHMENT_CONSENT;
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <p>{text}</p>
         <button type="button" className="ghost-btn" onClick={() => connectGoogle()}>
           授权读取 Drive
@@ -66,7 +66,7 @@ export function FollowupCard({
 
   if (card.status === "unavailable") {
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <p>{UNAVAILABLE}</p>
       </div>
     );
@@ -74,7 +74,7 @@ export function FollowupCard({
 
   if (card.status === "not_found") {
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <p>{NOT_FOUND}</p>
       </div>
     );
@@ -83,7 +83,7 @@ export function FollowupCard({
   if (card.status === "choose") {
     const candidates = card.candidates ?? [];
     return (
-      <div className="schedule-card">
+      <div className="schedule-card confirm-card">
         <div className="schedule-slots">
           {candidates.map((item) => (
             <button
@@ -150,7 +150,7 @@ export function FollowupCard({
   }
 
   return (
-    <div className="schedule-card">
+    <div className="schedule-card confirm-card">
       {sourceLine(card.source)}
       {expired ? <div className="schedule-status">已过期</div> : null}
       {points.length ? (
@@ -199,7 +199,7 @@ export function FollowupCard({
       ) : null}
       {actions.some(confirmActionIsDraft) ? (
         <div className="schedule-actions">
-          <button type="button" className="ghost-btn" disabled={posting || expired} onClick={() => void confirm()}>
+          <button type="button" className="btn-primary" disabled={posting || expired} onClick={() => void confirm()}>
             确认加到日历
           </button>
         </div>

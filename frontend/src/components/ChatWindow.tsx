@@ -332,6 +332,25 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   );
 }
 
+function desktopActionTitle(action: string): string {
+  if (action === "write_file") return "写文件";
+  if (action === "patch") return "修改文件";
+  if (action === "terminal") return "终端命令";
+  if (action === "process_manage") return "进程管理";
+  return action || "本机操作";
+}
+
+function assistantHasBubble(m: ChatMsg, isLast: boolean, thinking: boolean, thinkingSteps: string[]): boolean {
+  if (m.localImages && m.localImages.length > 0) return true;
+  if (isLast && thinkingSteps.length > 0) return true;
+  if (m.fold && m.fold !== "hidden") return true;
+  if (m.content) return true;
+  if (thinking && isLast) return true;
+  if (m.artifact) return true;
+  if (m.scheduleCard) return false;
+  return true;
+}
+
 function MessageRow({
   sessionId,
   m,
@@ -364,102 +383,116 @@ function MessageRow({
   onAsk: (text: string) => void;
 }) {
   const isStreaming = m.role === "assistant" && isLast && thinking && !m.content;
+  const showBubble = m.role !== "assistant" || assistantHasBubble(m, isLast, thinking, thinkingSteps);
 
   return (
     <div className={`row ${m.role} msg-${m.role}`}>
-      <div className="bubble">
-        {m.localImages && m.localImages.length > 0 ? (
-          <div className="bubble-images">
-            {m.localImages.map((item, index) => (
-              <img key={`${item.url}-${index}`} src={item.url} alt="" />
-            ))}
-          </div>
-        ) : null}
-        {m.role === "assistant" ? (
-          <>
-            {isLast && thinkingSteps.length > 0 ? (
-              <ul className="thinking-steps">
-                {thinkingSteps.map((s, si) => (
-                  <li key={si}>{s}</li>
-                ))}
-              </ul>
-            ) : null}
-            {m.fold && m.fold !== "hidden" ? (
-              <div className="reasoning-block">
-                <button type="button" onClick={onToggleReasoning}>
-                  思考
+      {m.role === "assistant" && m.scheduleCard?.mode === "list" ? (
+        <ScheduleCard card={m.scheduleCard} onChange={onScheduleChange} onAsk={onAsk} sessionId={sessionId} messageId={m.id} />
+      ) : m.role === "assistant" && m.scheduleCard?.mode === "brief" ? (
+        <MeetingBriefCard card={m.scheduleCard as MeetingBrief} onAsk={onAsk} />
+      ) : null}
+      {showBubble ? (
+        <div className="bubble">
+          {m.localImages && m.localImages.length > 0 ? (
+            <div className="bubble-images">
+              {m.localImages.map((item, index) => (
+                <img key={`${item.url}-${index}`} src={item.url} alt="" />
+              ))}
+            </div>
+          ) : null}
+          {m.role === "assistant" ? (
+            <>
+              {isLast && thinkingSteps.length > 0 ? (
+                <ul className="thinking-steps">
+                  {thinkingSteps.map((s, si) => (
+                    <li key={si}>{s}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {m.fold && m.fold !== "hidden" ? (
+                <div className="reasoning-block">
+                  <button type="button" onClick={onToggleReasoning}>
+                    思考
+                  </button>
+                  {m.fold === "streaming" || m.fold === "opened" ? (
+                    <pre className="reasoning-text">{m.reasoning || ""}</pre>
+                  ) : null}
+                </div>
+              ) : null}
+              {m.content ? (
+                <Markdown content={m.content} citations={m.citations} />
+              ) : thinking && isLast ? (
+                <span className="thinking">
+                  思考中<span className="dot" /><span className="dot" /><span className="dot" />
+                </span>
+              ) : m.fold === "streaming" || m.scheduleCard ? null : (
+                <span className="placeholder">…</span>
+              )}
+              {m.artifact ? (
+                <button
+                  type="button"
+                  className="artifact-reopen-btn"
+                  onClick={() => onOpenArtifact(m.artifact!)}
+                >
+                  {artifactButtonLabel(m.artifact)}
                 </button>
-                {m.fold === "streaming" || m.fold === "opened" ? (
-                  <pre className="reasoning-text">{m.reasoning || ""}</pre>
-                ) : null}
-              </div>
-            ) : null}
-            {m.scheduleCard?.mode === "acknowledge" ? (
-              <AcknowledgeCard card={m.scheduleCard} />
-            ) : m.scheduleCard?.mode === "list" ? (
-              <ScheduleCard card={m.scheduleCard} onChange={onScheduleChange} onAsk={onAsk} sessionId={sessionId} messageId={m.id} />
-            ) : m.scheduleCard?.mode === "brief" ? (
-              <MeetingBriefCard card={m.scheduleCard as MeetingBrief} onAsk={onAsk} />
-            ) : m.scheduleCard?.mode === "followup" ? (
-              <FollowupCard card={m.scheduleCard} onAsk={onAsk} sessionId={sessionId} />
-            ) : m.scheduleCard?.mode === "send" ? (
-              <MailSendCard card={m.scheduleCard} onChange={onScheduleChange} />
-            ) : m.scheduleCard?.mode === "errand" ? (
-              <ErrandCard card={m.scheduleCard} onChange={onScheduleChange} />
-            ) : m.scheduleCard?.mode === "desktop" ? (
-              <p
-                data-mode="desktop"
-                data-confirm-token={m.scheduleCard.confirm_token ?? ""}
-                data-action={m.scheduleCard.action ?? ""}
-                data-fingerprint={m.scheduleCard.fingerprint ?? ""}
-                data-summary={m.scheduleCard.summary ?? ""}
-                data-local-target={m.scheduleCard.local_target ?? ""}
-                data-local-args={JSON.stringify(m.scheduleCard.local_args ?? [])}
-                data-device-id={typeof m.scheduleCard.device_id === "number" ? String(m.scheduleCard.device_id) : undefined}
-              >
-                {m.scheduleCard.summary
-                  ? m.scheduleCard.summary
-                  : `${m.scheduleCard.device_label ?? ""} ${m.scheduleCard.local_target ?? ""} ${m.scheduleCard.action ?? ""}`}
-              </p>
-            ) : null}
-            {m.content ? (
-              <Markdown content={m.content} citations={m.citations} />
-            ) : thinking && isLast ? (
-              <span className="thinking">
-                思考中<span className="dot" /><span className="dot" /><span className="dot" />
-              </span>
-            ) : m.fold === "streaming" || m.scheduleCard ? null : (
-              <span className="placeholder">…</span>
-            )}
-            {m.artifact ? (
-              <button
-                type="button"
-                className="artifact-reopen-btn"
-                onClick={() => onOpenArtifact(m.artifact!)}
-              >
-                {artifactButtonLabel(m.artifact)}
-              </button>
-            ) : null}
-            {m.scheduleCard && m.scheduleCard.mode !== "list" && m.scheduleCard.mode !== "followup" && m.scheduleCard.mode !== "send" && m.scheduleCard.mode !== "desktop" && m.scheduleCard.mode !== "errand" && m.scheduleCard.mode !== "acknowledge" && m.scheduleCard.mode !== "brief" ? (
-              <ScheduleCard card={m.scheduleCard} onChange={onScheduleChange} sessionId={sessionId} messageId={m.id} />
-            ) : null}
-            <MessageActions
-              sessionId={sessionId}
-              messageId={m.id}
-              content={m.content}
-              feedback={m.feedback}
-              busy={busy}
-              isStreaming={isStreaming}
-              useKb={useKb}
-              kbFocusIds={kbFocusIds}
-              onFeedbackChange={onFeedbackChange}
-            onTitle={onTitle}
-          />
-          </>
-        ) : (
-          <span>{m.content}</span>
-        )}
-      </div>
+              ) : null}
+              <MessageActions
+                sessionId={sessionId}
+                messageId={m.id}
+                content={m.content}
+                feedback={m.feedback}
+                busy={busy}
+                isStreaming={isStreaming}
+                useKb={useKb}
+                kbFocusIds={kbFocusIds}
+                onFeedbackChange={onFeedbackChange}
+                onTitle={onTitle}
+              />
+            </>
+          ) : (
+            <span>{m.content}</span>
+          )}
+        </div>
+      ) : null}
+      {m.role === "assistant" && m.scheduleCard?.mode === "acknowledge" ? (
+        <AcknowledgeCard card={m.scheduleCard} />
+      ) : m.role === "assistant" && m.scheduleCard?.mode === "followup" ? (
+        <FollowupCard card={m.scheduleCard} onAsk={onAsk} sessionId={sessionId} />
+      ) : m.role === "assistant" && m.scheduleCard?.mode === "send" ? (
+        <MailSendCard card={m.scheduleCard} onChange={onScheduleChange} />
+      ) : m.role === "assistant" && m.scheduleCard?.mode === "errand" ? (
+        <ErrandCard card={m.scheduleCard} onChange={onScheduleChange} />
+      ) : m.role === "assistant" && m.scheduleCard?.mode === "desktop" ? (
+        <div
+          className="schedule-card confirm-card"
+          data-mode="desktop"
+          data-confirm-token={m.scheduleCard.confirm_token ?? ""}
+          data-action={m.scheduleCard.action ?? ""}
+          data-fingerprint={m.scheduleCard.fingerprint ?? ""}
+          data-summary={m.scheduleCard.summary ?? ""}
+          data-local-target={m.scheduleCard.local_target ?? ""}
+          data-local-args={JSON.stringify(m.scheduleCard.local_args ?? [])}
+          data-device-id={typeof m.scheduleCard.device_id === "number" ? String(m.scheduleCard.device_id) : undefined}
+        >
+          <div className="schedule-head">
+            <strong>{desktopActionTitle(m.scheduleCard.action ?? "")}</strong>
+            {m.scheduleCard.device_label ? <span className="schedule-status">{m.scheduleCard.device_label}</span> : null}
+          </div>
+          {m.scheduleCard.summary && m.scheduleCard.local_target ? (
+            <code className="desktop-command">{m.scheduleCard.local_target}</code>
+          ) : null}
+          <p className="schedule-meta">
+            {m.scheduleCard.summary
+              ? m.scheduleCard.summary
+              : `${m.scheduleCard.device_label ?? ""} ${m.scheduleCard.local_target ?? ""} ${m.scheduleCard.action ?? ""}`}
+          </p>
+        </div>
+      ) : null}
+      {m.role === "assistant" && m.scheduleCard && m.scheduleCard.mode !== "list" && m.scheduleCard.mode !== "followup" && m.scheduleCard.mode !== "send" && m.scheduleCard.mode !== "desktop" && m.scheduleCard.mode !== "errand" && m.scheduleCard.mode !== "acknowledge" && m.scheduleCard.mode !== "brief" ? (
+        <ScheduleCard card={m.scheduleCard} onChange={onScheduleChange} sessionId={sessionId} messageId={m.id} />
+      ) : null}
     </div>
   );
 }
