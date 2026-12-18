@@ -187,6 +187,9 @@ test("daylight tokens and shell rules replace the blue glass theme", () => {
   assert.match(css, /\.row\.assistant \.bubble\s*\{[^}]*background:\s*var\(--ob-bg-bubble\)/);
   assert.match(css, /\.row\.user \.bubble\s*\{[^}]*padding:\s*7px 12px/);
   assert.match(css, /\.chat-title\s*\{[^}]*border-radius:\s*999px/);
+  assert.match(css, /\.chat-title\s*\{[^}]*width:\s*max-content/);
+  assert.match(css, /\.chat-title > span\s*\{[^}]*text-overflow:\s*ellipsis/);
+  assert.doesNotMatch(css, /\.chat-title\s*\{[^}]*max-width:\s*70%/);
   assert.match(css, /\.sidebar-calendar-pill\s*\{[^}]*border-radius:\s*999px/);
   assert.match(css, /\.send-btn\s*\{[^}]*border-radius:\s*50%/);
   const narrow = css.match(/@media \(max-width: 979px\) \{([\s\S]*?)\n\}/);
