@@ -6,7 +6,7 @@
 
 网页和 Electron 桌面继续共用 `frontend/src/`。不拆两套 CSS，不引入 Tailwind，不引入网页字体。
 
-基线是 `release` 的 `567c8bf`。
+基线是 `release` 的 `567c8bf`。图标和对照图以 DS-Bot 提交 `9f5c1ee38f2e6da145afeed8e3559384089d22b6` 为准，路径是该提交的 `ds-bot/src/client/icons.js` 和 `docs/images/team.zh.png`。
 
 ## 落地顺序
 
@@ -75,9 +75,10 @@
 - [ ] `frontend/src/components/ChatWindow.tsx`
 - [ ] `frontend/src/components/MessageActions.tsx`
 - [ ] `frontend/src/components/ArtifactsPanel.tsx`。只为没有产物时能打开抽屉。阶段三再统一抽屉头
-- [ ] `frontend/src/store/useStore.ts`。增加「打开空产物抽屉」的动作。现有 `openArtifact` 必须传入一份产物，不能表示空抽屉
+- [ ] `frontend/src/store/useStore.ts`。增加「打开空产物抽屉」的动作。现有 `openArtifact` 必须传入一份产物，不能表示空抽屉。打开记忆、知识库、产物中的一个时，其余两个关掉
 - [ ] `frontend/src/api/client.ts` 的 `ChatMsg`
 - [ ] `backend/app/services/message_format.py`
+- [ ] `backend/tests/test_talk.py`。这个文件已经 import `serialize_message`。加一条断言，`created_at` 带时区偏移
 - [ ] `frontend/tests/daylightShell.test.mjs`
 - [ ] `docs/plans/windows-desktop-design.md` 里「保留 56px 空列」的那几段，改成指向本文，避免两份规范相反
 
@@ -104,7 +105,7 @@
 
 ### 图标和归属
 
-从 DS-Bot `ds-bot/src/client/icons.js` 移植下面这些通用图标到 `frontend/src/components/icons.tsx`。改成 JSX。`viewBox` 保持 `0 0 20 20`。路径不改。线宽保持原文件。`PlusIcon`、`ArrowUpIcon` 是 1.6 和 1.8，`lineIcon` 一组是 1.5，圆头。
+从 DS-Bot 提交 `9f5c1ee38f2e6da145afeed8e3559384089d22b6` 的 `ds-bot/src/client/icons.js` 移植下面这些通用图标到 `frontend/src/components/icons.tsx`。改成 JSX。`viewBox` 保持 `0 0 20 20`。路径不改。线宽保持原文件。`PlusIcon`、`ArrowUpIcon` 是 1.6 和 1.8，`lineIcon` 一组是 1.5，圆头。
 
 要的图标是 `PlusIcon`、`SearchIcon`、`CloseIcon`、`ChevronDownIcon`、`TrashIcon`、`PencilIcon`、`CopyIcon`、`ThumbUpIcon`、`ThumbDownIcon`、`RefreshIcon`、`GearIcon`、`PersonIcon`、`SignOutIcon`、`CalendarIcon`、`MemoryIcon`、`FileIcon`、`ImageIcon`、`CodeIcon`、`LockIcon`、`CheckIcon`、`ArrowUpIcon`、`StopIcon`、`SidebarIcon`、`InfoIcon`、`WarnIcon`、`DownloadIcon`、`SlidersIcon`。
 
@@ -145,7 +146,8 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 
 - [ ] `App.tsx` 不再渲染 `<BotRail />`，不再 import 它。
 - [ ] 删除 `BotRail.tsx` 和 `.bot-rail` 规则。
-- [ ] `daylightShell.test.mjs` 删掉所有 `.bot-rail` 和 `<BotRail` 断言。有两处。一处检查 56px 和 `#F3F3F3`。另一处在 tokens 测试里匹配 `\.bot-rail` 的宽度。同一测试里的 `assert.match(app, /app-shell/)` 若类名删了，也要一起删。保留会话栏 248px、`#F7F7F7`、`DEFAULT_BOT_ID`、知识库门控、`data-mode="desktop"`、输入条顺序、禁止 `backdrop-filter` 和 `transition: all`。
+- [ ] `daylightShell.test.mjs` 去掉所有读 `BotRail.tsx` 的代码。文件顶部现在有 `const rail = read("../src/components/BotRail.tsx")`。删掉组件后，这一行会让整个测试文件在加载时失败。
+- [ ] 同一测试里删掉「the bot rail is an empty reserved column」整段。56px 那段只去掉对 `.bot-rail` 的宽度和 `#F3F3F3` 断言，会话栏 248px 和 `#F7F7F7` 留着。删掉 `assert.match(app, /<BotRail/)`。tokens 测试里删掉 `\.bot-rail` 的宽度断言。`assert.match(app, /app-shell/)` 若类名删了，也一起删。保留 `DEFAULT_BOT_ID`、知识库门控、`data-mode="desktop"`、输入条顺序、禁止 `backdrop-filter` 和 `transition: all`。
 - [ ] `App.tsx` 去掉没有样式的 `app-shell`、`with-artifact` 类。`with-kb` 若仍控制抽屉显示就留着。
 
 ### 会话栏
@@ -167,7 +169,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
    - 退出。
 2. 日历状态一行。未连接时灰点加「连接 Google 日历」。已连接时绿点、邮箱省略、一个「断开」。缺 Gmail 或 Drive 授权时，沿用现在的三句里的一句，不新写文案。`calendarNotice` 仍在这行下面。
 
-记忆从底部拿掉。顶栏已经能打开。底部不再放「改密」「设备」这些文字链，所以 248px 宽不会再折成三四行。
+记忆从底部拿掉。有会话时，顶栏打开记忆、知识库和产物。`App.tsx` 在 `activeId` 为空时不挂 `ChatWindow`，空状态没有顶栏。空状态右侧放同样三个图标钮，否则刚登录或删掉当前会话后打不开这三块。三个抽屉同时只开一个。打开其中一个时，其余两个关掉。`useStore.ts` 现在只让记忆和知识库互相关掉，产物不参与。阶段一补上。底部不再放「改密」「设备」这些文字链，所以 248px 宽不会再折成三四行。
 
 `desktopPanels.test.mjs` 仍要求本文件里「桌面设置」出现在某次 `isDesktopShell` 之后，并且 `<DesktopSettingsPanel` 也如此。阶段一继续在本文件里按这个条件挂现有面板。阶段二改测试，不在这里留一个假的 `<DesktopSettingsPanel`。
 
@@ -187,13 +189,13 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 - 帮我起草一封跟进邮件
 - 记住：我希望回答先给结论
 
-点一句就 `createSession`，`setActive`，再 `startChatStream` 把这句发出去。失败在阶段一用 `window.alert`，文案仍是「新建会话失败」。这句写在 `App.tsx`。阶段二改 `App.tsx`，把它换成 Toast。阶段二的文件清单因此包含 `App.tsx`。
+点一句就 `createSession`，然后和会话栏的新建一样调用 `listSessions` 写回 `sessions`，再 `setActive`，再 `startChatStream` 把这句发出去。`ChatWindow` 的标题来自 `sessions` 里的那一行。不刷新列表的话，胶囊标题是空的，侧栏也没有这一行。失败在阶段一用 `window.alert`，文案仍是「新建会话失败」。这句写在 `App.tsx`。阶段二改 `App.tsx`，把它换成 Toast。阶段二的文件清单因此包含 `App.tsx`。
 
 输入条保持胶囊。占位符统一为「给 Omni-Butler 发消息」。知识库是否强制看顶栏开关，不再换三句占位符。左圆 `+` 仍是图片附件，`aria-label`「添加图片」。右发送仍是实心蓝圆钮，图标用 `ArrowUpIcon`。空内容时仍禁用。`maxLength` 仍是 10000。Enter 发送、Shift+Enter 换行不改。
 
 助手操作收进 `MessageActions.tsx`。默认透明，悬停 `.row.assistant` 或焦点进入时显示。已赞或已踩的那一个保持可见。四个 `btn-icon`，`aria-label` 为「复制」「重新生成」「赞」「踩」。复制成功两秒内 `aria-label` 改为「已复制」。去掉那条永远在的分割线。流式输出中仍不渲染这排，和现在一样。
 
-时间分隔写在 `ChatWindow.tsx` 的消息列表里。相邻两条 `created_at` 的本地日期不同时，插入一行居中的「M月D日」。`serialize_message` 增加 `created_at`，用带时区的 ISO 字符串。`ChatMsg` 增加可选 `created_at?: string`。没有这个字段的消息不插分隔，也不用客户端猜。正在发送、尚未写库的那条可以没有分隔，hydrate 之后再出现。不改消息正文、卡片或反馈字段。
+时间分隔写在 `ChatWindow.tsx` 的消息列表里。相邻两条 `created_at` 的本地日期不同时，插入一行居中的「M月D日」。`serialize_message` 增加 `created_at`，用带时区的 ISO 字符串。`Message.created_at` 是不带时区的 `DateTime`。SQLite 读回来的值 `tzinfo` 是空的，直接 `isoformat()` 会得到没有偏移的字符串。序列化时若没有时区，按 UTC 补上再输出。阶段一加一条后端测试，断言返回值带偏移。`ChatMsg` 增加可选 `created_at?: string`。没有这个字段的消息不插分隔，也不用客户端猜。正在发送、尚未写库的那条可以没有分隔，hydrate 之后再出现。不改消息正文、卡片或反馈字段。
 
 ### 阶段一完成后能看到
 
@@ -212,7 +214,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 
 - [ ] `cd frontend && npm test` 全绿。`daylightShell.test.mjs` 已按删列和新顶栏改过，其余前端测试不改断言。
 - [ ] `cd frontend && npm run build` 通过。
-- [ ] `cd backend && .venv/bin/python -m pytest tests/test_talk.py tests/test_call_owner.py tests/test_calendar_create_receipt.py` 通过。这些文件 import 了 `serialize_message`。
+- [ ] `cd backend && .venv/bin/python -m pytest tests/test_talk.py tests/test_call_owner.py tests/test_calendar_create_receipt.py` 通过。这些文件 import 了 `serialize_message`。新增的 `created_at` 偏移断言也要绿。
 
 现场。Electron 窗口和网页各做一遍。对照 DS-Bot 仓库 `docs/images/team.zh.png`（`https://github.com/Fei2411/DS-Bot`）看布局，不要求像素相同。那张图不在本仓库。
 
@@ -220,11 +222,11 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 - [ ] 空状态三个句子都能发出去。
 - [ ] 搜索能滤出会话，Esc 恢复。
 - [ ] 新建、改名、删除仍可用。删除确认框可以仍是浏览器的，阶段二再换。
-- [ ] 顶栏记忆能打开记忆抽屉。知识库在 `kb_enabled` 为假时不出现。
+- [ ] 顶栏记忆能打开记忆抽屉。没有选中会话时，空状态上的记忆钮也能打开。打开产物时，记忆和知识库关掉。知识库在 `kb_enabled` 为假时不出现。
 - [ ] 发送、停止、贴图的顺序和禁用态与改前一致。
 - [ ] 1000×820 和 860×580 各看一次。会话栏仍在。底部用户行不换行撑破。860 时从顶栏打开记忆、知识库或产物，抽屉盖在主列右侧，可以关闭，不把整页改成上下堆叠。
 
-窄宽。现在 `@media (max-width: 979px)` 把 `.artifacts` 和 `.kb-panel` 设成 `display: none`。`daylightShell.test.mjs` 锁了这段里的 `display: none`，并禁止这段出现 `flex-direction: column`。阶段一改成固定定位的覆盖层，同一 PR 删掉测试里的 `display: none` 断言。保留「这段不得把壳层改成纵向排列」。覆盖层宽度 `min(340px, 100vw)`，不参与主列的 flex 分宽。
+窄宽。现在 `@media (max-width: 979px)` 把 `.artifacts` 和 `.kb-panel` 设成 `display: none`。`daylightShell.test.mjs` 锁了这段里的 `display: none`，并禁止这段出现 `flex-direction: column`。阶段一改成固定定位的覆盖层，同一 PR 删掉测试里的 `display: none` 断言。保留「这段不得把壳层改成纵向排列」。覆盖层宽度 `min(340px, 100vw)`，不参与主列的 flex 分宽。同一时刻只显示一个覆盖层。点遮罩或关闭钮收起。
 
 性能。指标是生产包不新增字体家族。`frontend/src/main.tsx` 已经引入 `katex/dist/katex.min.css`，构建会放出几十个 `KaTeX_*` 的 woff、woff2 和 ttf。探针是 `cd frontend && npm run build` 后列出 `frontend/dist` 里的字体文件。基线是这些文件名都以 `KaTeX_` 开头。出现任何一个不是 `KaTeX_` 的字体文件即失败。不要把「字体文件数为 0」当成通过。
 
@@ -259,7 +261,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 
 | 页签 | 谁看见 | 内容 | 来自 |
 |---|---|---|---|
-| 通用 | 仅桌面 | 「开机自动启动」「系统通知」两个开关。文案不改 | `DesktopSettingsPanel.tsx` |
+| 通用 | 仅桌面 | 「开机自动启动」「系统通知」两个开关。下面保留「本机设备状态」、`打开设备`、`打开日志目录`。文案不改 | `DesktopSettingsPanel.tsx` |
 | 模型 | 仅桌面 | 「模型地址」替代 `LLM Base URL`。「密钥」替代 `API Key`。密钥下加一句「保存在本机」。保存是右对齐的 `btn-primary`，文案仍是「保存」/「保存中…」。去掉 `desktop-llm-save` 的 `width: 100%` | 同文件 |
 | 更新 | 仅桌面 | 「当前版本」、现有更新句子、「检查更新」「立即重启并更新」。不改 IPC | 同文件 |
 | 设备 | 所有登录用户 | 见下 | `DevicesPanel.tsx` |
@@ -332,7 +334,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 现场。Electron 和网页。
 
 - [ ] 登录错误横幅。正确密码能进主界面。
-- [ ] 每个看得到的设置页签都能打开、Esc 关闭、焦点回到打开它的按钮。
+- [ ] 每个看得到的设置页签都能打开、Esc 关闭。关闭后焦点回到会话栏底部的用户行。菜单项在打开设置窗时会卸掉，不能把焦点还到已经不在的菜单按钮上。`useAdminDialog.ts` 可以不动，焦点由设置窗在关闭时交回用户行。
 - [ ] 网页没有桌面三段。桌面有，保存密钥后对话仍可用。
 - [ ] 撤销设备会先问。取消则列表不变。
 - [ ] 管理员能创建用户。非管理员看不到用户和审计。
@@ -376,7 +378,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 
 桌面卡的外层节点必须继续带这些属性。`data-mode="desktop"`、`data-confirm-token`、`data-action`、`data-fingerprint`、`data-summary`、`data-local-target`、`data-local-args`、可选的 `data-device-id`、`data-status={phase ?? "draft"}`。不得把 `scheduleCard.content` 或 `scheduleCard.arguments` 写进 DOM。`preload.js` 继续查找 `[data-mode='desktop']` 并注入 `button[data-desktop-confirm]`，文案「确认」。样式可以改这个注入按钮，让它看起来像 `btn-primary`，但选择器不能改。
 
-`data-status` 的守卫不改。`draft`、空字符串、`pending` 显示确认。`confirmed`、`cancelled`、`expired`、`unknown`、`finished` 不显示。过期计算 `scheduleExpiry.ts` 今天不会改写桌面卡的 `phase`。这次也不改。一张过期但仍是 `draft` 的桌面卡，确认钮会还在。那是现有行为，不在视觉 PR 里顺手改。
+`data-status` 的守卫不改。没有这个属性、空字符串、`draft`、`pending` 显示确认。`confirmed`、`cancelled`、`expired`、`unknown`、`finished` 不显示。过期计算 `scheduleExpiry.ts` 今天不会改写桌面卡的 `phase`。这次也不改。一张过期但仍是 `draft` 的桌面卡，确认钮会还在。那是现有行为，不在视觉 PR 里顺手改。
 
 卡片上的行内错误继续留在卡里，不改成 Toast。例如日程的 `schedule-note`、邮件的「发送失败」。
 
@@ -414,7 +416,7 @@ The license text is in THIRD_PARTY_LICENSES/ds-bot-APACHE-2.0.txt.
 - [ ] 邮件卡确认后只显示「已发送」，没有第二个发送钮。
 - [ ] 跟进卡的授权和粘贴说明没有被头图换掉。
 - [ ] 会议简报上没有确认钮。
-- [ ] 桌面卡只在 `draft` 时有一颗确认。确认后按钮消失，卡片仍在。
+- [ ] 桌面卡在没有 `data-status`、空字符串、`draft`、`pending` 时有一颗「确认」。`confirmed`、`cancelled`、`expired`、`unknown`、`finished` 没有这颗钮。确认后按钮消失，卡片仍在。
 - [ ] 记忆添加默认折叠。知识库拖入一个小 txt 能进入现有状态。产物徽章是中文。
 - [ ] 1000px 与 860px 再看一遍主列。860 时抽屉仍是阶段一的覆盖层。打开后能关掉，输入条仍可点。不要把主列挤到宽度 0，也不要把壳层改成纵向排列。
 
