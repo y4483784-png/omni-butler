@@ -263,3 +263,37 @@ export function LockIcon() {
 export function CheckIcon() {
   return <LineIcon paths={["M4.5 10.5l3.5 3.5 7.5-8"]} />;
 }
+
+export function PeopleIcon() {
+  return (
+    <Svg size={15} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round">
+      <circle cx={7.5} cy={7} r={3} />
+      <path d="M2 16.5c.6-2.8 2.8-4.5 5.5-4.5s4.9 1.7 5.5 4.5" />
+      <path d="M13 4.3a3 3 0 0 1 0 5.4M15 12.4c1.6.6 2.6 2 3 4.1" />
+    </Svg>
+  );
+}
+
+export function SlidersIcon() {
+  return (
+    <LineIcon
+      paths={["M4 6.5h5M12.5 6.5H16M4 13.5h4M11.5 13.5H16", "M10.5 4.5v4M9.5 11.5v4"]}
+    />
+  );
+}
+
+export function GaugeIcon() {
+  return <LineIcon paths={["M3.5 13.5a6.5 6.5 0 1 1 13 0", "M10 13.5l3-4", "M10 13.5h.01"]} />;
+}
+
+export function CloudDownloadIcon() {
+  return (
+    <LineIcon
+      paths={[
+        "M6.5 15.25H5.75a3.25 3.25 0 0 1-.55-6.45 4.75 4.75 0 0 1 9.2-1.1 3.75 3.75 0 0 1 .1 7.55H13.5",
+        "M10 9.75v7",
+        "M7.75 14.5L10 16.75l2.25-2.25",
+      ]}
+    />
+  );
+}

@@ -18,7 +18,7 @@ export function AcknowledgeCard({
       const result = await acknowledgeUnknown(generation, callId);
       setAccepted(Boolean(result.accepted));
     } catch (exc) {
-      setError(exc instanceof Error ? exc.message : "Could not acknowledge the unresolved call");
+      setError(exc instanceof Error ? exc.message : "暂时无法确认这次未完成的调用");
     }
   }
 
@@ -26,7 +26,7 @@ export function AcknowledgeCard({
     <div className="schedule-card confirm-card" data-mode="acknowledge" data-call-id={callId}>
       <p>{sentence}</p>
       <button type="button" onClick={() => void submit()} disabled={accepted || !callId}>
-        {accepted ? "Acknowledged" : "Acknowledge and allow one new attempt"}
+        {accepted ? "已确认" : "确认并允许再试一次"}
       </button>
       {error ? <p>{error}</p> : null}
     </div>

@@ -61,15 +61,17 @@ test("the devices panel recreates through the bridge", () => {
 test("desktop settings stay behind the desktop shell and default login off", () => {
   const panel = read("../src/components/DesktopSettingsPanel.tsx");
   const sidebar = read("../src/components/SessionSidebar.tsx");
+  const center = read("../src/components/settings/SettingsCenter.tsx");
   const bridge = read("../src/desktop/bridge.ts");
   const buttonAt = sidebar.indexOf("桌面设置");
   const gateAt = sidebar.lastIndexOf("isDesktopShell", buttonAt);
   assert.ok(buttonAt > gateAt && gateAt >= 0);
-  const mountAt = sidebar.indexOf("<DesktopSettingsPanel");
-  const mountGate = sidebar.lastIndexOf("isDesktopShell", mountAt);
+  const mountAt = center.indexOf("<DesktopSettingsPanel");
+  const mountGate = center.lastIndexOf("isDesktopShell", mountAt);
   assert.ok(mountAt > mountGate && mountGate >= 0);
   assert.match(panel, /开机自动启动/);
   assert.match(panel, /DEFAULT_DESKTOP_SETTINGS/);
+  assert.doesNotMatch(panel, /<dialog/);
   assert.match(bridge, /openAtLogin: false/);
 });
 
