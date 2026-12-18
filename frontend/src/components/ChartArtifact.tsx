@@ -80,12 +80,12 @@ export function ChartArtifact({
       </div>
       <div className="artifacts-export">
         {imageUrl ? (
-          <button type="button" className="ghost-btn" onClick={exportPng}>
+          <button type="button" className="btn-secondary" onClick={exportPng}>
             导出 PNG
           </button>
         ) : null}
         {svg ? (
-          <button type="button" className="ghost-btn" onClick={exportSvg}>
+          <button type="button" className="btn-secondary" onClick={exportSvg}>
             导出 SVG
           </button>
         ) : null}

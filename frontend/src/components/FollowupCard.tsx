@@ -3,6 +3,7 @@ import { connectGoogle, createCalendarEvent, proposeMailSend, type FollowAction,
 import { reloadSessionMessages } from "../services/chatStream";
 import { isExpired } from "../utils/scheduleExpiry";
 import { claimFollowRows, formatFollowUtterance, mailtoHref } from "../utils/followMail";
+import { PeopleIcon } from "./icons";
 
 const NEEDS_PASTE = "把纪要或转写贴在这条消息里。这次没有整理待办，也没有编造纪要。";
 const OFFICIAL_PASTE = "这场会还没有官方纪要。把会议记录或转写贴过来。不会编造不存在的纪要。";
@@ -18,6 +19,20 @@ function copyFollowMail(mail: { subject: string; body: string }): void {
 
 function ownerLabel(owner: string): string {
   return owner || "未指定";
+}
+
+function followTitle(card: ScheduleCard): string {
+  return card.title || card.source?.title || "（无标题）";
+}
+
+function FollowHead({ card, expired }: { card: ScheduleCard; expired?: boolean }) {
+  return (
+    <div className="schedule-head">
+      <PeopleIcon />
+      <strong className="schedule-head-title">{followTitle(card)}</strong>
+      {expired ? <span className="schedule-status is-warn">已过期</span> : null}
+    </div>
+  );
 }
 
 export function confirmActionIsDraft(action: FollowAction): boolean {
@@ -48,6 +63,7 @@ export function FollowupCard({
     const text = Array.isArray(card.checked) ? OFFICIAL_PASTE : NEEDS_PASTE;
     return (
       <div className="schedule-card confirm-card">
+        <FollowHead card={card} expired={expired} />
         <p>{text}</p>
       </div>
     );
@@ -57,16 +73,19 @@ export function FollowupCard({
     const text = card.consent === "meet" ? MEET_CONSENT : ATTACHMENT_CONSENT;
     return (
       <div className="schedule-card confirm-card">
+        <FollowHead card={card} expired={expired} />
         <p>{text}</p>
-        <button
-          type="button"
-          className="ghost-btn"
-          onClick={() => {
-            void connectGoogle().then((notice) => setConnectNotice(notice));
-          }}
-        >
-          授权读取 Drive
-        </button>
+        <div className="schedule-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              void connectGoogle().then((notice) => setConnectNotice(notice));
+            }}
+          >
+            授权读取 Drive
+          </button>
+        </div>
         {connectNotice ? <p className="schedule-note">{connectNotice}</p> : null}
       </div>
     );
@@ -75,6 +94,7 @@ export function FollowupCard({
   if (card.status === "unavailable") {
     return (
       <div className="schedule-card confirm-card">
+        <FollowHead card={card} expired={expired} />
         <p>{UNAVAILABLE}</p>
       </div>
     );
@@ -83,6 +103,7 @@ export function FollowupCard({
   if (card.status === "not_found") {
     return (
       <div className="schedule-card confirm-card">
+        <FollowHead card={card} expired={expired} />
         <p>{NOT_FOUND}</p>
       </div>
     );
@@ -92,12 +113,13 @@ export function FollowupCard({
     const candidates = card.candidates ?? [];
     return (
       <div className="schedule-card confirm-card">
+        <FollowHead card={card} expired={expired} />
         <div className="schedule-slots">
           {candidates.map((item) => (
             <button
               key={`${item.title}-${item.start_at}`}
               type="button"
-              className="ghost-btn"
+              className="btn-secondary"
               onClick={() => onAsk?.(formatFollowUtterance(item))}
             >
               {item.title}
@@ -159,8 +181,8 @@ export function FollowupCard({
 
   return (
     <div className="schedule-card confirm-card">
+      <FollowHead card={card} expired={expired} />
       {sourceLine(card.source)}
-      {expired ? <div className="schedule-status">已过期</div> : null}
       {points.length ? (
         <ul className="schedule-list">
           {points.map((point) => (
@@ -189,17 +211,17 @@ export function FollowupCard({
       {mail ? (
         <div>
           <div className="schedule-head">
-            <strong>{mail.subject}</strong>
+            <strong className="schedule-head-title">{mail.subject}</strong>
           </div>
           {mail.body ? <pre className="schedule-meta">{mail.body}</pre> : null}
           <div className="schedule-actions">
-            <button type="button" className="ghost-btn" onClick={() => copyFollowMail(mail)}>
+            <button type="button" className="btn-secondary" onClick={() => copyFollowMail(mail)}>
               复制邮件
             </button>
-            <a className="ghost-btn" href={mailtoHref(mail)}>
+            <a className="btn-secondary" href={mailtoHref(mail)}>
               用邮件应用打开
             </a>
-            <button type="button" className="ghost-btn" onClick={() => void proposeSend()}>
+            <button type="button" className="btn-primary" onClick={() => void proposeSend()}>
               发送
             </button>
           </div>

@@ -37,6 +37,7 @@ import {
   CodeIcon,
   FileIcon,
   MemoryIcon,
+  MonitorIcon,
   PlusIcon,
   SidebarIcon,
   StopIcon,
@@ -619,7 +620,8 @@ function MessageRow({
           data-status={m.scheduleCard.phase ?? "draft"}
         >
           <div className="schedule-head">
-            <strong>{desktopActionTitle(m.scheduleCard.action ?? "")}</strong>
+            <MonitorIcon />
+            <strong className="schedule-head-title">{desktopActionTitle(m.scheduleCard.action ?? "")}</strong>
             {m.scheduleCard.device_label ? <span className="schedule-status">{m.scheduleCard.device_label}</span> : null}
           </div>
           {m.scheduleCard.summary && m.scheduleCard.local_target ? (

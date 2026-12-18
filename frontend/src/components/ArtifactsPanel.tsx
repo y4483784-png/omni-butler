@@ -3,6 +3,7 @@ import hljs from "highlight.js";
 import { useStore } from "../store/useStore";
 import { ChartArtifact } from "./ChartArtifact";
 import { DocumentArtifact } from "./DocumentArtifact";
+import { CloseIcon, CodeIcon } from "./icons";
 
 export function ArtifactsPanel() {
   const { artifact, artifactOpen, closeArtifact } = useStore();
@@ -45,6 +46,13 @@ export function ArtifactsPanel() {
 
   return (
     <aside className="artifacts" data-code-theme="light" aria-label="产物面板">
+      <div className="panel-head">
+        <CodeIcon />
+        <span className="kb-title">产物</span>
+        <button type="button" className="btn-icon" aria-label="关闭" onClick={closeArtifact}>
+          <CloseIcon />
+        </button>
+      </div>
       <div className="artifacts-head">
         <div className="artifacts-meta">
           <span className="artifacts-label">{kind === "image" ? "图表" : kind === "document" ? "文档" : "代码"}</span>
@@ -55,18 +63,15 @@ export function ArtifactsPanel() {
         </div>
         <div className="artifacts-actions">
           {kind === "code" ? (
-            <button type="button" className="ghost-btn" onClick={copy}>
+            <button type="button" className="btn-secondary" onClick={copy}>
               复制
             </button>
           ) : null}
           {isDoc ? (
-            <button type="button" className="ghost-btn" onClick={copy}>
+            <button type="button" className="btn-secondary" onClick={copy}>
               复制
             </button>
           ) : null}
-          <button type="button" className="ghost-btn" onClick={closeArtifact} title="关闭">
-            ×
-          </button>
         </div>
       </div>
       {isImage ? (
