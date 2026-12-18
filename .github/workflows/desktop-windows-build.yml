@@ -5,11 +5,21 @@ on:
   push:
     branches: ["release"]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   windows:
     name: Windows desktop package
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +43,11 @@ jobs:
         working-directory: desktop
         run: npm run check:packaging
 
+      - name: Stamp publish version
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/release') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        working-directory: desktop
+        run: node scripts/publish-version.mjs --write
+
       - name: Build Windows installer
         working-directory: desktop
         env:
@@ -45,6 +60,11 @@ jobs:
           $text = Get-Content desktop/release/win-unpacked/resources/app-update.yml -Raw
           if ($text -match 'publisherName') { throw 'app-update.yml must omit publisherName' }
 
+      - name: Verify release metadata
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/release') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        working-directory: desktop
+        run: node scripts/verify-windows-release.mjs
+
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -53,3 +73,10 @@ jobs:
             desktop/release/Omni-Butler-*-win-x64-setup.exe
             desktop/release/latest.yml
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/release') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        working-directory: desktop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/publish-github-release.mjs --sha "${{ github.sha }}"

@@ -118,15 +118,44 @@ function checkPackageJson() {
   if (pkg.dependencies && pkg.dependencies.electron) {
     fail("electron-builder rejects electron in dependencies");
   }
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(pkg.version || "")) {
+    fail("desktop/package.json version must stay a clean major.minor.patch");
+  }
   for (const script of ["setup:mingit", "build:python", "build:frontend", "dist:win"]) {
     if (!pkg.scripts || !pkg.scripts[script]) fail(`desktop/package.json is missing script ${script}`);
+  }
+  if (!pkg.scripts["dist:win"].includes("--publish never")) {
+    fail("desktop/package.json dist:win must keep --publish never");
   }
 }
 
 function checkWorkflow() {
   const text = read(".github/workflows/desktop-windows-build.yml");
-  for (const needle of ["windows-latest", "3.11", "latest.yml", "setup.exe"]) {
+  for (const needle of [
+    "windows-latest",
+    "3.11",
+    "latest.yml",
+    "setup.exe",
+    "workflow_dispatch",
+    "contents: write",
+    "publish-version.mjs --write",
+    "verify-windows-release.mjs",
+    "publish-github-release.mjs",
+    "github.ref == 'refs/heads/release'",
+    "inputs.publish == true",
+    "omni-butler-windows",
+  ]) {
     if (!text.includes(needle)) fail(`desktop-windows-build.yml is missing ${needle}`);
+  }
+  if (text.includes("git commit") || text.includes("git push")) {
+    fail("desktop-windows-build.yml must not commit or push the stamped version");
+  }
+  for (const script of [
+    "desktop/scripts/publish-version.mjs",
+    "desktop/scripts/verify-windows-release.mjs",
+    "desktop/scripts/publish-github-release.mjs",
+  ]) {
+    if (!fs.existsSync(path.join(REPO, script))) fail(`${script} is missing`);
   }
 }
 
