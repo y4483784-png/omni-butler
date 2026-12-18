@@ -19,7 +19,7 @@ export function DocumentArtifact({ content }: { content: string }) {
           <ul>
             {toc.map((item) => (
               <li key={item.id} className={`toc-l${item.level}`}>
-                <button type="button" onClick={() => jump(item.id)}>
+                <button type="button" className="btn-secondary" onClick={() => jump(item.id)}>
                   {item.text}
                 </button>
               </li>

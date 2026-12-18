@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   deleteDocument,
   listDocuments,
@@ -8,6 +8,7 @@ import {
 import type { KbDocument } from "../api/client";
 import { useStore } from "../store/useStore";
 import { requestConfirm } from "./confirm";
+import { CloseIcon, FileIcon, RefreshIcon, TrashIcon } from "./icons";
 
 const ACCEPT = ".pdf,.docx,.xlsx,.csv,.txt,.md";
 
@@ -46,11 +47,19 @@ function stagePct(d: KbDocument) {
   return STAGE_PCT[stage] ?? (isInFlight(d) ? 15 : 0);
 }
 
+function statusTone(d: KbDocument): string {
+  const stage = d.stage || d.status;
+  if (d.status === "failed" || stage === "failed") return " is-danger";
+  if (d.status === "ready" || stage === "ready" || stage === "completed") return " is-success";
+  return "";
+}
+
 export function KnowledgeBasePanel() {
   const { kbPanelOpen, setKbPanelOpen, kbFocusIds, toggleKbFocus, useKb, setUseKb } = useStore();
   const [docs, setDocs] = useState<KbDocument[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
@@ -92,6 +101,13 @@ export function KnowledgeBasePanel() {
     }
   }
 
+  function onDrop(event: DragEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    void onUpload(event.dataTransfer.files);
+  }
+
   async function onDelete(id: number) {
     if (!(await requestConfirm("确定删除该文档及其分块？"))) return;
     try {
@@ -115,20 +131,21 @@ export function KnowledgeBasePanel() {
 
   return (
     <aside className="kb-panel" aria-label="知识库">
-      <div className="kb-head">
+      <div className="panel-head">
+        <FileIcon />
         <span className="kb-title">知识库</span>
-        <label className="kb-toggle" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
-          <input
-            type="checkbox"
-            checked={useKb}
-            onChange={(e) => setUseKb(e.target.checked)}
-          />
-          强制知识库
-        </label>
-        <button type="button" className="ghost-btn" onClick={() => setKbPanelOpen(false)}>
-          ×
+        <button type="button" className="btn-icon" aria-label="关闭" onClick={() => setKbPanelOpen(false)}>
+          <CloseIcon />
         </button>
       </div>
+      <label className="kb-toggle kb-force" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
+        <input
+          type="checkbox"
+          checked={useKb}
+          onChange={(e) => setUseKb(e.target.checked)}
+        />
+        强制知识库
+      </label>
       <p className="kb-hint">
         支持 {ACCEPT} · 单文件 ≤20MB · 单次 ≤5 个
         <br />
@@ -145,9 +162,19 @@ export function KnowledgeBasePanel() {
         />
         <button
           type="button"
-          className="new-btn"
+          className={`kb-dropzone${dragging ? " is-drag" : ""}`}
           disabled={busy}
           onClick={() => inputRef.current?.click()}
+          onDragEnter={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
         >
           {busy ? "上传中…" : "上传文档"}
         </button>
@@ -171,7 +198,7 @@ export function KnowledgeBasePanel() {
                 {d.filename}
               </span>
               <span className="kb-meta">
-                {stageLabel(d)}
+                <span className={`schedule-status kb-status${statusTone(d)}`}>{stageLabel(d)}</span>
                 {d.status === "ready"
                   ? ` · ${d.char_count ?? 0} 字 · ${d.chunk_count} 块`
                   : ""}
@@ -201,20 +228,22 @@ export function KnowledgeBasePanel() {
             <div className="kb-item-actions">
               <button
                 type="button"
-                className="kb-reparse"
+                className="btn-icon"
                 disabled={busy}
                 onClick={() => onReingest(d.id)}
+                aria-label="重新解析"
                 title="按最新解析/分块策略重新处理（可强制重试卡住的文档）"
               >
-                重新解析
+                <RefreshIcon />
               </button>
               <button
                 type="button"
-                className="del-btn"
+                className="btn-icon"
                 onClick={() => onDelete(d.id)}
+                aria-label="删除"
                 title="删除"
               >
-                ×
+                <TrashIcon />
               </button>
             </div>
           </li>

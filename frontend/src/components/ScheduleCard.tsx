@@ -16,6 +16,24 @@ import {
 import { formatFollowUtterance } from "../utils/followMail";
 import { isExpired } from "../utils/scheduleExpiry";
 import { guestsFromWire, participantsForSubmit, type Guest } from "../utils/guestWire";
+import { CalendarIcon } from "./icons";
+
+function statusTone(label: string): string {
+  if (label === "已安排" || label === "已接受") return " is-success";
+  if (label === "待确认删除" || label === "已拒绝" || label === "已撤销") return " is-danger";
+  if (label === "结果未知，未再次写入" || label === "已过期" || label === "待确认" || label === "已暂定") return " is-warn";
+  return "";
+}
+
+function CardHead({ title, status }: { title: string; status?: string }) {
+  return (
+    <div className="schedule-head">
+      <CalendarIcon />
+      <strong className="schedule-head-title">{title}</strong>
+      {status ? <span className={`schedule-status${statusTone(status)}`}>{status}</span> : null}
+    </div>
+  );
+}
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -527,10 +545,7 @@ export function ScheduleCard({
       : formatWhen(card.start_at, card.end_at);
     return (
       <div className="schedule-card confirm-card is-locked">
-        <div className="schedule-head">
-          <strong>{card.title || "（无标题）"}</strong>
-          <span className="schedule-status">来自 Google</span>
-        </div>
+        <CardHead title={card.title || "（无标题）"} status="来自 Google" />
         <div className="schedule-meta">{when}</div>
       </div>
     );
@@ -539,6 +554,7 @@ export function ScheduleCard({
   if (mode === "list") {
     return (
       <div className="schedule-card confirm-card">
+        <CardHead title={card.title || "（无标题）"} />
         {items.length ? (
           <ul className="schedule-list">
             {items.map((item, index) => (
@@ -547,10 +563,10 @@ export function ScheduleCard({
                 <span>{item.title || "（无标题）"}</span>
                 {onAsk && item.title ? (
                   <>
-                    <button type="button" className="ghost-btn" onClick={() => onAsk(formatPointedUtterance(item))}>
+                    <button type="button" className="btn-secondary" onClick={() => onAsk(formatPointedUtterance(item))}>
                       会前准备
                     </button>
-                    <button type="button" className="ghost-btn" onClick={() => onAsk(formatFollowUtterance(item))}>
+                    <button type="button" className="btn-secondary" onClick={() => onAsk(formatFollowUtterance(item))}>
                       会后跟进
                     </button>
                   </>
@@ -558,14 +574,16 @@ export function ScheduleCard({
                 {item.meet_link ? <span>{item.meet_link}</span> : null}
                 {item.external_id && item.rsvp ? (
                   <span className="schedule-actions">
-                    {rsvpLabel(item.rsvp) ? <span className="schedule-status">{rsvpLabel(item.rsvp)}</span> : null}
-                    <button type="button" className="ghost-btn" disabled={busy} onClick={() => void reply(item.external_id || "", "accepted")}>
+                    {rsvpLabel(item.rsvp) ? (
+                      <span className={`schedule-status${statusTone(rsvpLabel(item.rsvp))}`}>{rsvpLabel(item.rsvp)}</span>
+                    ) : null}
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => void reply(item.external_id || "", "accepted")}>
                       接受
                     </button>
-                    <button type="button" className="ghost-btn" disabled={busy} onClick={() => void reply(item.external_id || "", "declined")}>
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => void reply(item.external_id || "", "declined")}>
                       拒绝
                     </button>
-                    <button type="button" className="ghost-btn" disabled={busy} onClick={() => void reply(item.external_id || "", "tentative")}>
+                    <button type="button" className="btn-secondary" disabled={busy} onClick={() => void reply(item.external_id || "", "tentative")}>
                       暂定
                     </button>
                   </span>
@@ -581,7 +599,7 @@ export function ScheduleCard({
               <button
                 key={`${slot.start_at}-${slot.end_at}`}
                 type="button"
-                className="ghost-btn"
+                className="btn-secondary"
                 onClick={() => void useSlot(slot)}
               >
                 用这个时段 {formatWhen(slot.start_at, slot.end_at)}
@@ -596,16 +614,13 @@ export function ScheduleCard({
   if (mode === "suggest") {
     return (
       <div className="schedule-card confirm-card">
-        <div className="schedule-head">
-          <strong>空闲时段</strong>
-          <span className="schedule-status">仅供选择</span>
-        </div>
+        <CardHead title="空闲时段" status="仅供选择" />
         <div className="schedule-slots">
           {slots.map((slot) => (
             <button
               key={`${slot.start_at}-${slot.end_at}`}
               type="button"
-              className="ghost-btn"
+              className="btn-secondary"
               onClick={() => void useSlot(slot)}
             >
               用这个时段 {formatWhen(slot.start_at, slot.end_at)}
@@ -624,10 +639,7 @@ export function ScheduleCard({
 
   return (
     <div className={`schedule-card confirm-card ${locked && card.phase !== "draft" ? "is-cancelled" : ""} ${locked ? "is-locked" : ""}`}>
-      <div className="schedule-head">
-        <strong>{title || card.title || "日程"}</strong>
-        <span className="schedule-status">{statusLabel}</span>
-      </div>
+      <CardHead title={title || card.title || "日程"} status={statusLabel} />
       {showForm ? (
         <>
         <form
@@ -688,7 +700,7 @@ export function ScheduleCard({
                         <span className="schedule-guest-decision">{row.decision}</span>
                         <button
                           type="button"
-                          className="ghost-btn"
+                          className="btn-secondary"
                           disabled={!canEdit}
                           onClick={() => {
                             if (!canEdit) return;
@@ -700,7 +712,7 @@ export function ScheduleCard({
                       </div>
                     );
                   })}
-                  <button type="button" className="ghost-btn" disabled={!canEdit} onClick={openGuestEditor}>
+                  <button type="button" className="btn-secondary" disabled={!canEdit} onClick={openGuestEditor}>
                     添加
                   </button>
                 </div>
@@ -729,7 +741,7 @@ export function ScheduleCard({
           {slots.length ? (
             <div className="schedule-slots">
               {slots.map((slot) => (
-                <button key={`${slot.start_at}-${slot.end_at}`} type="button" className="ghost-btn" disabled={locked} onClick={() => applySlot(slot)}>
+                <button key={`${slot.start_at}-${slot.end_at}`} type="button" className="btn-secondary" disabled={locked} onClick={() => applySlot(slot)}>
                   {formatWhen(slot.start_at, slot.end_at)}
                 </button>
               ))}
@@ -742,7 +754,7 @@ export function ScheduleCard({
             {mode === "cancel" ? (
               <button
                 type="button"
-                className="ghost-btn"
+                className="btn-secondary"
                 disabled={locked || busy}
                 onClick={() => void declineCancel()}
               >
@@ -786,10 +798,10 @@ export function ScheduleCard({
             </label>
             {editor.open && editor.error ? <div className="schedule-note">{guestEditorErrorText(editor.error)}</div> : null}
             <div className="schedule-actions">
-              <button type="button" className="ghost-btn" onClick={() => guestDialogRef.current?.close()}>
+              <button type="button" className="btn-secondary" onClick={() => guestDialogRef.current?.close()}>
                 取消
               </button>
-              <button type="submit" className="ghost-btn">
+              <button type="submit" className="btn-primary">
                 确定
               </button>
             </div>
@@ -799,7 +811,7 @@ export function ScheduleCard({
       ) : (
         <div className="schedule-slots">
           {candidates.map((candidate) => (
-            <button key={candidate.id} type="button" className="ghost-btn" disabled={locked} onClick={() => chooseCandidate(candidate)}>
+            <button key={candidate.id} type="button" className="btn-secondary" disabled={locked} onClick={() => chooseCandidate(candidate)}>
               {candidate.title} {formatWhen(candidate.start_at, candidate.end_at)}
             </button>
           ))}

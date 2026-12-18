@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MailSendError, commitMailSend, type ScheduleCard } from "../api/client";
+import { FileIcon } from "./icons";
 
 function addresses(card: ScheduleCard): string[] {
   return (card.mail?.to ?? []).map((person) => person.email.trim()).filter((email) => email.includes("@"));
@@ -51,10 +52,13 @@ export function MailSendCard({
   return (
     <div className="schedule-card confirm-card">
       <div className="schedule-head">
-        <strong>{mail.subject}</strong>
+        <FileIcon />
+        <strong className="schedule-head-title">{mail.subject}</strong>
+        {phaseNote ? (
+          <span className={`schedule-status${confirmed ? " is-success" : " is-warn"}`}>{phaseNote}</span>
+        ) : null}
       </div>
       {mail.body ? <pre className="schedule-meta">{mail.body}</pre> : null}
-      {phaseNote ? <div className="schedule-note">{phaseNote}</div> : null}
       {confirmed ? null : (
         <div className="schedule-actions">
           <button type="button" className="btn-primary" disabled={posting} onClick={() => void confirm()}>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { googleCalendarStatus, listCalendarEvents, localStampFromDate, type ScheduleCard } from "../api/client";
 import { sevenDayWindowInTimeZone } from "../utils/calendarWindow";
+import { CalendarIcon } from "./icons";
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -77,7 +78,10 @@ export function UpcomingEvents() {
   if (!events || (events.length === 0 && !notice)) return null;
   return (
     <aside className="upcoming-events" aria-label="近日日程">
-      <div className="upcoming-title">近日日程</div>
+      <div className="upcoming-title">
+        <CalendarIcon />
+        近日日程
+      </div>
       {notice ? <p className="upcoming-notice">{notice}</p> : null}
       <ul>
         {events.map((event) => {

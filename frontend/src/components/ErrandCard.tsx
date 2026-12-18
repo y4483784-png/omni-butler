@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { commitErrand, type ScheduleCard } from "../api/client";
+import { CheckIcon } from "./icons";
 
 export function ErrandCard({
   card,
@@ -40,7 +41,8 @@ export function ErrandCard({
   return (
     <div className="schedule-card confirm-card">
       <div className="schedule-head">
-        <strong>{errand.merchant_key}</strong>
+        <CheckIcon />
+        <strong className="schedule-head-title">{errand.merchant_key}</strong>
       </div>
       {errand.lines.map((line, index) => (
         <div className="schedule-meta" key={`${line.sku}-${index}`}>

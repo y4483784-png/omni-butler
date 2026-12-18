@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { connectGoogle, formatPointedUtterance, type BriefEmail } from "../api/client";
 import { briefFromWire, consentLabel, viaLabel, type BriefPerson, type NormalizedBrief } from "../utils/briefFromWire";
+import { CalendarIcon } from "./icons";
 
 function briefWhen(meeting: NonNullable<NormalizedBrief["meeting"]>): string {
   const start = meeting.start_at || "";
@@ -48,12 +49,13 @@ export function MeetingBriefCard({
 
   return (
     <div className="schedule-card confirm-card">
+      <div className="schedule-head">
+        <CalendarIcon />
+        <strong className="schedule-head-title">{meeting?.title || "（无标题）"}</strong>
+        {meeting ? <span className="schedule-status">这场会</span> : null}
+      </div>
       {meeting ? (
         <div>
-          <div className="schedule-head">
-            <strong>{meeting.title || "（无标题）"}</strong>
-            <span className="schedule-status">这场会</span>
-          </div>
           <div className="schedule-meta">{briefWhen(meeting)}</div>
           {meeting.attendees.length ? (
             <div className="schedule-meta">{meeting.attendees.map(personLabel).join("、")}</div>
@@ -130,15 +132,17 @@ export function MeetingBriefCard({
         </div>
       ) : null}
       {button ? (
-        <button
-          type="button"
-          className="ghost-btn"
-          onClick={() => {
-            void connectGoogle().then((notice) => setConnectNotice(notice));
-          }}
-        >
-          {button}
-        </button>
+        <div className="schedule-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              void connectGoogle().then((notice) => setConnectNotice(notice));
+            }}
+          >
+            {button}
+          </button>
+        </div>
       ) : null}
       {connectNotice ? <p className="schedule-note">{connectNotice}</p> : null}
       {view.status === "choose" && candidates.length ? (
@@ -147,7 +151,7 @@ export function MeetingBriefCard({
             <button
               key={`${item.start_at}-${item.title}`}
               type="button"
-              className="ghost-btn"
+              className="btn-secondary"
               onClick={() => onAsk?.(formatPointedUtterance(item))}
             >
               {item.title} {briefWhen(item)}

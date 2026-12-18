@@ -10,6 +10,7 @@ import {
 } from "../api/client";
 import { useStore } from "../store/useStore";
 import { requestConfirm } from "./confirm";
+import { CloseIcon, MemoryIcon, PencilIcon, TrashIcon } from "./icons";
 
 const KIND_OPTIONS: { value: MemoryKind; label: string }[] = [
   { value: "identity", label: "身份" },
@@ -31,6 +32,7 @@ export function MemoryPanel() {
   const [content, setContent] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
 
   async function refresh() {
     setItems(await listMemories());
@@ -55,6 +57,7 @@ export function MemoryPanel() {
       await createMemory({ kind, key: key.trim(), content: content.trim() });
       setKey("");
       setContent("");
+      setFormOpen(false);
       await refresh();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : "添加失败");
@@ -108,128 +111,149 @@ export function MemoryPanel() {
   }
 
   return (
-    <aside className="kb-panel memory-panel" aria-label="记忆管理">
-      <div className="kb-head">
-        <span className="kb-title">记忆管理</span>
-        <button type="button" className="ghost-btn" onClick={() => setMemoryPanelOpen(false)}>
-          ×
+    <aside className="kb-panel memory-panel" aria-label="记忆">
+      <div className="panel-head">
+        <MemoryIcon />
+        <span className="kb-title">记忆</span>
+        <button
+          type="button"
+          className="btn-icon"
+          aria-label="关闭"
+          onClick={() => setMemoryPanelOpen(false)}
+        >
+          <CloseIcon />
         </button>
       </div>
-      <p className="kb-hint">
-        仅保存跨会话仍成立的身份、习惯和重要实体。普通问答、总结文档、一次性任务不会自动记入；也可在此手动增改。
-      </p>
-      <form className="memory-form" onSubmit={onAdd}>
-        <select
-          className="memory-select"
-          value={kind}
-          onChange={(e) => setKind(e.target.value as MemoryKind)}
-          aria-label="记忆类型"
-        >
-          {KIND_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <input
-          className="memory-input"
-          placeholder="键名，如 name / style"
-          value={key}
-          maxLength={64}
-          onChange={(e) => setKey(e.target.value)}
-        />
-        <textarea
-          className="memory-textarea"
-          placeholder="一句中文事实，如：用户希望被称为「小陈」"
-          value={content}
-          maxLength={240}
-          onChange={(e) => setContent(e.target.value)}
-        />
-        <button type="submit" className="new-btn" disabled={busy}>
-          {busy ? "保存中…" : "添加记忆"}
-        </button>
-      </form>
+      <p className="kb-hint">只记跨会话仍然成立的身份、习惯和实体。</p>
+      {formOpen ? (
+        <form className="memory-form" onSubmit={onAdd}>
+          <select
+            className="memory-select"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as MemoryKind)}
+            aria-label="记忆类型"
+          >
+            {KIND_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <input
+            className="memory-input"
+            placeholder="键名"
+            value={key}
+            maxLength={64}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <textarea
+            className="memory-textarea"
+            placeholder="一句事实"
+            value={content}
+            maxLength={240}
+            onChange={(e) => setContent(e.target.value)}
+          />
+          <div className="memory-edit-actions">
+            <button type="button" className="btn-secondary" onClick={() => setFormOpen(false)}>
+              取消
+            </button>
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? "保存中…" : "添加记忆"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="memory-add">
+          <button type="button" className="btn-primary" onClick={() => setFormOpen(true)}>
+            添加记忆
+          </button>
+        </div>
+      )}
       {err ? <div className="kb-error">{err}</div> : null}
-      <ul className="kb-list">
+      <ul className="kb-list memory-list">
         {items.length === 0 ? <li className="kb-empty">暂无记忆条目</li> : null}
         {items.map((item) => (
-          <li key={item.id ?? `${item.kind}/${item.key}`} className="kb-item memory-item">
-            <div className="kb-item-main">
-              <span className="kb-name">
-                {kindLabel(item.kind)}
-                <span className="memory-key">/{item.key}</span>
-              </span>
-              {item.id != null && editingId === item.id ? (
-                <>
-                  <textarea
-                    className="memory-textarea"
-                    value={editDraft}
-                    maxLength={240}
-                    onChange={(e) => setEditDraft(e.target.value)}
-                  />
+          <li key={item.id ?? `${item.kind}/${item.key}`} className="memory-item">
+            <div className="memory-item-head">
+              <span className="memory-kind">{kindLabel(item.kind)}</span>
+              <span className="memory-key">{item.key}</span>
+              {item.id == null || editingId === item.id ? null : (
+                <div className="kb-item-actions">
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label="编辑"
+                    onClick={() => {
+                      setEditingId(item.id);
+                      setEditDraft(item.content);
+                      setErr("");
+                    }}
+                  >
+                    <PencilIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    aria-label="删除"
+                    onClick={() => void onDelete(item.id as number)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              )}
+            </div>
+            {item.id != null && editingId === item.id ? (
+              <>
+                <textarea
+                  className="memory-textarea"
+                  value={editDraft}
+                  maxLength={240}
+                  onChange={(e) => setEditDraft(e.target.value)}
+                />
+                <div className="memory-edit-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    disabled={busy}
+                    onClick={() => void onSaveEdit(item.id as number)}
+                  >
+                    保存
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => setEditingId(null)}>
+                    取消
+                  </button>
+                </div>
+              </>
+            ) : (
+              <span className="memory-content">{item.content}</span>
+            )}
+            {(item.changes ?? []).map((change) => (
+              <div key={change.id} className="memory-content">
+                <div>变更前：{change.before || "（空）"}</div>
+                <div>变更后：{change.after || "（空）"}</div>
+                {change.pending ? (
                   <div className="memory-edit-actions">
+                    <span>待确认</span>
                     <button
                       type="button"
-                      className="ghost-btn"
+                      className="btn-secondary"
                       disabled={busy}
-                      onClick={() => void onSaveEdit(item.id as number)}
+                      onClick={() => void onSettle(change.id, "restored")}
                     >
-                      保存
+                      恢复
                     </button>
-                    <button type="button" className="ghost-btn" onClick={() => setEditingId(null)}>
-                      取消
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={busy}
+                      onClick={() => void onSettle(change.id, "discarded")}
+                    >
+                      放弃
                     </button>
                   </div>
-                </>
-              ) : (
-                <span className="memory-content">{item.content}</span>
-              )}
-              {(item.changes ?? []).map((change) => (
-                <div key={change.id} className="memory-content">
-                  <div>变更前：{change.before || "（空）"}</div>
-                  <div>变更后：{change.after || "（空）"}</div>
-                  {change.pending ? (
-                    <div className="memory-edit-actions">
-                      <span>待确认</span>
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        disabled={busy}
-                        onClick={() => void onSettle(change.id, "restored")}
-                      >
-                        恢复
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        disabled={busy}
-                        onClick={() => void onSettle(change.id, "discarded")}
-                      >
-                        放弃
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-            {item.id == null || editingId === item.id ? null : (
-              <div className="kb-item-actions">
-                <button
-                  type="button"
-                  className="kb-reparse"
-                  onClick={() => {
-                    setEditingId(item.id);
-                    setEditDraft(item.content);
-                    setErr("");
-                  }}
-                >
-                  编辑
-                </button>
-                <button type="button" className="del-btn" onClick={() => void onDelete(item.id as number)} title="删除">
-                  ×
-                </button>
+                ) : null}
               </div>
-            )}
+            ))}
           </li>
         ))}
       </ul>
