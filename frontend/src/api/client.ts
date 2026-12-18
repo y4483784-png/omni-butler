@@ -34,6 +34,7 @@ export interface ChatMsg {
   artifact?: ArtifactPayload | null;
   feedback?: "up" | "down" | null;
   localImages?: LocalImagePreview[];
+  created_at?: string;
 }
 
 export interface ScheduleSlot {

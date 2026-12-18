@@ -42,6 +42,7 @@ interface StoreState {
   memoryPanelOpen: boolean;
   kbFocusIds: number[];
   sidebarCollapsed: boolean;
+  pendingSend: { text: string } | null;
   setSessions: (s: SessionSummary[]) => void;
   setActive: (id: number | null) => void;
   updateSessionTitle: (id: number, title: string) => void;
@@ -58,6 +59,7 @@ interface StoreState {
   toggleSidebar: () => void;
   toggleKbFocus: (id: number) => void;
   clearKbFocus: () => void;
+  setPendingSend: (pending: { text: string } | null) => void;
   resetWorkspace: () => void;
 }
 
@@ -85,6 +87,7 @@ export const useStore = create<StoreState>((set) => ({
   memoryPanelOpen: false,
   kbFocusIds: [],
   sidebarCollapsed: false,
+  pendingSend: null,
   setSessions: (s) => set({ sessions: s }),
   setActive: (id) => set({ activeId: id, artifactOpen: false, artifact: null }),
   updateSessionTitle: (id, title) =>
@@ -118,7 +121,8 @@ export const useStore = create<StoreState>((set) => ({
       delete next[id];
       return { sessionChats: next };
     }),
-  openArtifact: (a) => set({ artifact: a, artifactOpen: true }),
+  openArtifact: (a) =>
+    set({ artifact: a, artifactOpen: true, kbPanelOpen: false, memoryPanelOpen: false }),
   closeArtifact: () => set({ artifactOpen: false }),
   setUseKb: (v) => set({ useKb: v }),
   setCapabilities: (c) =>
@@ -128,15 +132,17 @@ export const useStore = create<StoreState>((set) => ({
         : { kbEnabled: false, useKb: false, kbPanelOpen: false }
     ),
   setKbPanelOpen: (v) =>
-    set((state) => ({
-      kbPanelOpen: v,
-      memoryPanelOpen: v ? false : state.memoryPanelOpen,
-    })),
+    set(
+      v
+        ? { kbPanelOpen: true, memoryPanelOpen: false, artifactOpen: false }
+        : { kbPanelOpen: false }
+    ),
   setMemoryPanelOpen: (v) =>
-    set((state) => ({
-      memoryPanelOpen: v,
-      kbPanelOpen: v ? false : state.kbPanelOpen,
-    })),
+    set(
+      v
+        ? { memoryPanelOpen: true, kbPanelOpen: false, artifactOpen: false }
+        : { memoryPanelOpen: false }
+    ),
   toggleKbFocus: (id) =>
     set((state) => ({
       kbFocusIds: state.kbFocusIds.includes(id)
@@ -145,6 +151,7 @@ export const useStore = create<StoreState>((set) => ({
     })),
   clearKbFocus: () => set({ kbFocusIds: [] }),
   toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+  setPendingSend: (pending) => set({ pendingSend: pending }),
   resetWorkspace: () =>
     set((state) => {
       const urls = Object.values(state.sessionChats).flatMap((chat) => previewUrls(chat.messages));
@@ -159,6 +166,7 @@ export const useStore = create<StoreState>((set) => ({
         kbPanelOpen: false,
         memoryPanelOpen: false,
         kbFocusIds: [],
+        pendingSend: null,
       };
     }),
 }));

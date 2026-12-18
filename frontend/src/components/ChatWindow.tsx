@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useStore } from "../store/useStore";
 import { hydrateSessionMessages, startChatStream, stopChatStream } from "../services/chatStream";
 import { watchSession } from "../services/sessionWatch";
@@ -25,9 +25,20 @@ import { AcknowledgeCard } from "./AcknowledgeCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { UpcomingEvents } from "./UpcomingEvents";
 import { MessageActions } from "./MessageActions";
+import { EmptyState } from "./EmptyState";
 import { artifactButtonLabel, artifactFromPayload } from "../utils/artifact";
 import { foldThinking } from "../thinkingFold";
 import { jobGoalLabel, jobStatusLabel } from "../utils/jobStatus";
+import { daySeparatorLabels } from "../utils/messageDays";
+import {
+  ArrowUpIcon,
+  CodeIcon,
+  FileIcon,
+  MemoryIcon,
+  PlusIcon,
+  SidebarIcon,
+  StopIcon,
+} from "./icons";
 
 const MAX_CHARS = 10000;
 
@@ -49,6 +60,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   const chat = useStore((s) => s.sessionChats[sessionId]);
   const messages = chat?.messages ?? [];
   const busy = chat?.busy ?? false;
+  const hydrated = chat?.hydrated ?? false;
   const thinking = chat?.thinking ?? false;
   const thinkingSteps = chat?.thinkingSteps ?? [];
   const routeHint = chat?.routeHint ?? "";
@@ -60,12 +72,16 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   const patchSessionChat = useStore((s) => s.patchSessionChat);
   const useKb = useStore((s) => s.useKb);
   const kbEnabled = useStore((s) => s.kbEnabled);
-  const setUseKb = useStore((s) => s.setUseKb);
   const setKbPanelOpen = useStore((s) => s.setKbPanelOpen);
   const setMemoryPanelOpen = useStore((s) => s.setMemoryPanelOpen);
   const toggleSidebar = useStore((s) => s.toggleSidebar);
   const kbFocusIds = useStore((s) => s.kbFocusIds);
+  const pendingSend = useStore((s) => s.pendingSend);
+  const artifact = useStore((s) => s.artifact);
+  const artifactOpen = useStore((s) => s.artifactOpen);
   const sessionTitle = useStore((s) => s.sessions.find((item) => item.id === sessionId)?.title ?? "");
+  const dayLabels = daySeparatorLabels(messages);
+  const canOpenArtifact = artifactOpen || messages.some((message) => Boolean(message.artifact));
 
   useEffect(() => {
     hydrateSessionMessages(sessionId);
@@ -90,6 +106,18 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, thinkingSteps, sessionId]);
+
+  useEffect(() => {
+    if (!pendingSend || busy) return;
+    const text = pendingSend.text;
+    useStore.getState().setPendingSend(null);
+    if (!text.trim()) return;
+    void startChatStream(sessionId, text, {
+      useKb,
+      kbFocusIds,
+      onTitle: updateSessionTitle,
+    });
+  }, [pendingSend, busy, sessionId, useKb, kbFocusIds, updateSessionTitle]);
 
   function releaseUrl(url: string) {
     URL.revokeObjectURL(url);
@@ -181,34 +209,67 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
 
   const multi = input.includes("\n") || pending.length > 0;
 
+  function openCurrentArtifact() {
+    if (artifact) {
+      openArtifact(artifact);
+      return;
+    }
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const payload = messages[i]?.artifact;
+      if (payload) {
+        openArtifact(artifactFromPayload(payload, `msg-${i}`));
+        return;
+      }
+    }
+  }
+
   return (
     <div className="chat">
       <div className="chat-toolbar">
-        <button type="button" className="sidebar-toggle" aria-label="会话列表" onClick={toggleSidebar}>
-          列表
-        </button>
-        <h1 className="chat-title">{sessionTitle}</h1>
-        <div className="chat-toolbar-end">
-          {kbEnabled ? (
-            <>
-              <label className="kb-toggle" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
-                <input
-                  type="checkbox"
-                  checked={useKb}
-                  onChange={(e) => setUseKb(e.target.checked)}
-                />
-                强制知识库
-              </label>
-              <button type="button" className="ghost-btn" onClick={() => setKbPanelOpen(true)}>
-                管理文档
-              </button>
-            </>
-          ) : null}
-          <button type="button" className="ghost-btn" onClick={() => setMemoryPanelOpen(true)}>
-            记忆
+        <div className="chat-toolbar-start">
+          <button
+            type="button"
+            className="btn-icon sidebar-toggle"
+            aria-label="会话列表"
+            onClick={toggleSidebar}
+          >
+            <SidebarIcon />
           </button>
+        </div>
+        <div className="chat-toolbar-center">
+          <h1 className="chat-title">{sessionTitle}</h1>
           {routeHint ? <span className="route-hint">{routeHint}</span> : null}
           {phaseHint ? <span className="route-hint phase-hint">{phaseHint}</span> : null}
+        </div>
+        <div className="chat-toolbar-end">
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label="记忆"
+            onClick={() => setMemoryPanelOpen(true)}
+          >
+            <MemoryIcon />
+          </button>
+          {kbEnabled ? (
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="知识库"
+              onClick={() => setKbPanelOpen(true)}
+            >
+              <FileIcon />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label="产物"
+            disabled={!canOpenArtifact}
+            title={canOpenArtifact ? "产物" : "还没有产物"}
+            onClick={openCurrentArtifact}
+          >
+            <CodeIcon />
+          </button>
         </div>
       </div>
       <UpcomingEvents />
@@ -223,9 +284,19 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             </p>
           ))}
         <div className="msg-stream msg-list">
+        {hydrated && messages.length === 0 && !pendingSend ? (
+          <EmptyState
+            disabled={busy}
+            onPick={(text) => {
+              if (busy || useStore.getState().pendingSend) return;
+              useStore.getState().setPendingSend({ text });
+            }}
+          />
+        ) : null}
         {messages.map((m, i) => (
-          <MessageRow
-            key={m.id ?? `local-${i}`}
+          <Fragment key={m.id ?? `local-${i}`}>
+            {dayLabels[i] ? <div className="msg-day">{dayLabels[i]}</div> : null}
+            <MessageRow
             sessionId={sessionId}
             m={m}
             isLast={i === messages.length - 1}
@@ -261,6 +332,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               });
             }}
           />
+          </Fragment>
         ))}
         </div>
         <div ref={endRef} />
@@ -292,18 +364,13 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             }}
           />
           <button type="button" className="attach-btn" aria-label="添加图片" onClick={() => fileRef.current?.click()}>
-            <AttachIcon />
+            <PlusIcon />
           </button>
           <textarea
             value={input}
             maxLength={MAX_CHARS}
-            placeholder={
-              !kbEnabled
-                ? "输入消息，Enter 发送 / Shift+Enter 换行"
-                : useKb
-                  ? "强制知识库：基于已上传文档提问…"
-                  : "输入消息，Enter 发送 / Shift+Enter 换行（可自动走知识库）"
-            }
+            title="Enter 发送 / Shift+Enter 换行"
+            placeholder={useKb ? "基于已上传文档提问" : "给 Omni-Butler 发消息"}
             onChange={(e) => publish(setComposerText(composerRef.current, e.target.value))}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
@@ -324,7 +391,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               onClick={send}
               disabled={!input.trim() && pending.length === 0}
             >
-              <SendIcon />
+              <ArrowUpIcon />
             </button>
           )}
         </div>
@@ -496,31 +563,5 @@ function MessageRow({
         <ScheduleCard card={m.scheduleCard} onChange={onScheduleChange} sessionId={sessionId} messageId={m.id} />
       ) : null}
     </div>
-  );
-}
-
-function AttachIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-      <rect x="4" y="6" width="16" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <circle cx="9" cy="11" r="1.3" fill="currentColor" />
-      <path d="M8 16.2 11.1 13a1 1 0 0 1 1.4 0L16 16.2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function SendIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-      <path d="M12 19V5M6.5 10.5 12 5l5.5 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function StopIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-      <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />
-    </svg>
   );
 }
