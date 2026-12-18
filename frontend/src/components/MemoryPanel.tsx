@@ -9,6 +9,7 @@ import {
   type MemoryKind,
 } from "../api/client";
 import { useStore } from "../store/useStore";
+import { requestConfirm } from "./confirm";
 
 const KIND_OPTIONS: { value: MemoryKind; label: string }[] = [
   { value: "identity", label: "身份" },
@@ -95,7 +96,7 @@ export function MemoryPanel() {
   }
 
   async function onDelete(id: number) {
-    if (!window.confirm("确定删除这条记忆？删除后新会话将不再使用它。")) return;
+    if (!(await requestConfirm("确定删除这条记忆？删除后新会话将不再使用它。"))) return;
     setErr("");
     try {
       await deleteMemory(id);

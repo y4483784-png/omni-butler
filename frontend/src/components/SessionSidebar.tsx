@@ -9,15 +9,13 @@ import {
   type ChatMsg,
   type GoogleCalendarStatus,
 } from "../api/client";
-import { UserAdminPanel } from "./UserAdminPanel";
-import { ChangePasswordPanel } from "./ChangePasswordPanel";
-import { DevicesPanel } from "./DevicesPanel";
-import { AuditPanel } from "./AuditPanel";
 import { latestSessionId } from "../utils/sessionGroups";
 import { isDesktopShell } from "../desktop/bridge";
-import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import { BrandMark } from "./BrandMark";
 import { PlugIcon, PlusIcon, SearchIcon } from "./icons";
+import { SettingsCenter } from "./settings/SettingsCenter";
+import type { SettingsSection } from "./settings/sections";
+import { showToast } from "./toast";
 
 type Props = {
   user: AuthUser;
@@ -42,11 +40,7 @@ function botPreview(messages: ChatMsg[] | undefined): string {
 
 export function SessionSidebar({ user, onLogout }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [devicesOpen, setDevicesOpen] = useState(false);
-  const [desktopOpen, setDesktopOpen] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const [calendarNotice, setCalendarNotice] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
@@ -98,7 +92,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
     try {
       setCalendarStatus(await disconnectGoogleCalendar());
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : "断开失败");
+      showToast(err instanceof Error ? err.message : "断开失败");
     }
   }
 
@@ -110,9 +104,9 @@ export function SessionSidebar({ user, onLogout }: Props) {
     }
   }
 
-  function openMenuItem(open: () => void) {
+  function openSettings(section: SettingsSection) {
     setMenuOpen(false);
-    open();
+    setSettingsSection(section);
   }
 
   function openConversation() {
@@ -176,7 +170,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                   type="button"
                   className="sidebar-account-item"
                   role="menuitem"
-                  onClick={() => openMenuItem(() => setDesktopOpen(true))}
+                  onClick={() => openSettings("general")}
                 >
                   桌面设置
                 </button>
@@ -185,7 +179,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                 type="button"
                 className="sidebar-account-item"
                 role="menuitem"
-                onClick={() => openMenuItem(() => setDevicesOpen(true))}
+                onClick={() => openSettings("devices")}
               >
                 设备
               </button>
@@ -194,7 +188,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                   type="button"
                   className="sidebar-account-item"
                   role="menuitem"
-                  onClick={() => openMenuItem(() => setAdminOpen(true))}
+                  onClick={() => openSettings("users")}
                 >
                   用户
                 </button>
@@ -204,7 +198,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                   type="button"
                   className="sidebar-account-item"
                   role="menuitem"
-                  onClick={() => openMenuItem(() => setAuditOpen(true))}
+                  onClick={() => openSettings("audit")}
                 >
                   审计
                 </button>
@@ -213,7 +207,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                 type="button"
                 className="sidebar-account-item"
                 role="menuitem"
-                onClick={() => openMenuItem(() => setPasswordOpen(true))}
+                onClick={() => openSettings("security")}
               >
                 修改密码
               </button>
@@ -263,19 +257,14 @@ export function SessionSidebar({ user, onLogout }: Props) {
         ) : null}
         {calendarNotice ? <p className="sidebar-calendar-notice">{calendarNotice}</p> : null}
       </div>
-      {adminOpen ? <UserAdminPanel onClose={() => setAdminOpen(false)} /> : null}
-      {passwordOpen ? <ChangePasswordPanel onClose={() => setPasswordOpen(false)} /> : null}
-      {devicesOpen ? <DevicesPanel onClose={() => setDevicesOpen(false)} /> : null}
-      {desktopOpen && isDesktopShell() ? (
-        <DesktopSettingsPanel
-          onClose={() => setDesktopOpen(false)}
-          onOpenDevices={() => {
-            setDesktopOpen(false);
-            setDevicesOpen(true);
-          }}
+      {settingsSection ? (
+        <SettingsCenter
+          section={settingsSection}
+          isAdmin={user.is_admin}
+          onSectionChange={setSettingsSection}
+          onClose={() => setSettingsSection(null)}
         />
       ) : null}
-      {auditOpen ? <AuditPanel onClose={() => setAuditOpen(false)} /> : null}
     </aside>
   );
 }

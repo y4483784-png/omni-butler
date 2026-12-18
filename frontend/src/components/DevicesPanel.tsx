@@ -2,14 +2,17 @@ import { useEffect, useState } from "react";
 import { getLocalDeviceStatus, listDevices, revokeDevice, type DesktopDevice } from "../api/client";
 import { isDesktopShell, recreateLocalDevice, type LocalDeviceStatus } from "../desktop/bridge";
 import { formatLocalDateTime } from "../utils/localTime";
-import { useAdminDialog } from "./useAdminDialog";
 
-type Props = {
-  onClose: () => void;
-};
+function deviceStatusText(status: LocalDeviceStatus | null): string {
+  if (!status) return "";
+  if (status.state === "active") {
+    return status.label ? `${status.label} 本机工具已就绪` : "本机工具已就绪";
+  }
+  if (status.state === "revoked") return "本机设备已撤销，本地工具已停用";
+  return "本机设备尚未建立";
+}
 
-export function DevicesPanel({ onClose }: Props) {
-  const dialog = useAdminDialog(onClose);
+export function DevicesPanel() {
   const [rows, setRows] = useState<DesktopDevice[]>([]);
   const [status, setStatus] = useState<LocalDeviceStatus | null>(null);
   const [error, setError] = useState("");
@@ -70,20 +73,15 @@ export function DevicesPanel({ onClose }: Props) {
   }
 
   return (
-    <dialog className="admin-card" ref={dialog.ref} onClick={dialog.onClick} onCancel={dialog.onCancel}>
-      <h2>设备</h2>
+    <div className="settings-pane">
       {error ? <p className="auth-error">{error}</p> : null}
       {desktop ? (
         <section className="device-status" aria-label="本机设备状态">
-          <h3>本机设备状态</h3>
-          {status?.state === "active" ? (
-            <>
-              {status.label ? <p>{status.label}</p> : null}
-              <p>本机工具已就绪</p>
-            </>
-          ) : null}
-          {status?.state === "revoked" ? <p>本机设备已撤销，本地工具已停用</p> : null}
-          {status?.state === "not_enrolled" ? <p>本机设备尚未建立</p> : null}
+          <div className="device-status-head">
+            <span className={`device-status-dot is-${status?.state ?? "not_enrolled"}`} aria-hidden="true" />
+            <h3>本机设备状态</h3>
+          </div>
+          <p>{deviceStatusText(status)}</p>
           {status && status.state !== "active" ? (
             <button type="button" className="btn-primary" disabled={recreating} onClick={() => void recreate()}>
               重新建立本机设备
@@ -93,6 +91,13 @@ export function DevicesPanel({ onClose }: Props) {
       ) : null}
       <div className="audit-table-wrap">
         <table className="audit-table">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th>建立时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
@@ -101,7 +106,7 @@ export function DevicesPanel({ onClose }: Props) {
                 <td>
                   <button
                     type="button"
-                    className="sidebar-link"
+                    className="btn-secondary danger"
                     disabled={busyId === row.id}
                     onClick={() => void onRevoke(row.id)}
                   >
@@ -114,11 +119,6 @@ export function DevicesPanel({ onClose }: Props) {
         </table>
         {rows.length === 0 && !error ? <p className="auth-sub">还没有设备</p> : null}
       </div>
-      <div className="admin-actions">
-        <button type="button" className="admin-cancel" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-    </dialog>
+    </div>
   );
 }

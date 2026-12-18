@@ -332,7 +332,7 @@ export async function acknowledgeUnknown(generation: number, callId: string): Pr
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ generation, call_id: callId, control: "acknowledge-unknown" }),
   });
-  if (!r.ok) throw new Error(await parseError(r, "Could not acknowledge the unresolved call"));
+  if (!r.ok) throw new Error(await parseError(r, "暂时无法确认这次未完成的调用"));
   return r.json();
 }
 

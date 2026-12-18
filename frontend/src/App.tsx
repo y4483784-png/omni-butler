@@ -5,6 +5,8 @@ import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { KnowledgeBasePanel } from "./components/KnowledgeBasePanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { LoginPage } from "./components/LoginPage";
+import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ToastHost } from "./components/ToastHost";
 import { useStore } from "./store/useStore";
 import {
   fetchMe,
@@ -82,42 +84,60 @@ export default function App() {
       });
   }, [user?.id, setSessions, resetWorkspace]);
 
+  const hosts = (
+    <>
+      <ConfirmDialog />
+      <ToastHost />
+    </>
+  );
+
   if (user === undefined) {
-    return <div className="auth-loading">加载中…</div>;
+    return (
+      <>
+        <div className="auth-loading">加载中…</div>
+        {hosts}
+      </>
+    );
   }
 
   if (!user) {
     return (
-      <LoginPage
-        onLogin={(next) => {
-          abortAllChatStreams();
-          resetWorkspace();
-          setUser(next);
-        }}
-      />
+      <>
+        <LoginPage
+          onLogin={(next) => {
+            abortAllChatStreams();
+            resetWorkspace();
+            setUser(next);
+          }}
+        />
+        {hosts}
+      </>
     );
   }
 
   return (
-    <div
-      className={`app app-shell${artifactOpen ? " with-artifact" : ""}${kbPanelOpen || memoryPanelOpen ? " with-kb" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
-    >
-      <SessionSidebar
-        user={user}
-        onLogout={() => {
-          abortAllChatStreams();
-          resetWorkspace();
-          setUser(null);
-        }}
-      />
-      <div className="workspace">
-        <main className="main chat-workspace">
-          <ChatWindow sessionId={activeId} />
-        </main>
-        <KnowledgeBasePanel />
-        <MemoryPanel />
-        <ArtifactsPanel />
+    <>
+      <div
+        className={`app app-shell${artifactOpen ? " with-artifact" : ""}${kbPanelOpen || memoryPanelOpen ? " with-kb" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
+      >
+        <SessionSidebar
+          user={user}
+          onLogout={() => {
+            abortAllChatStreams();
+            resetWorkspace();
+            setUser(null);
+          }}
+        />
+        <div className="workspace">
+          <main className="main chat-workspace">
+            <ChatWindow sessionId={activeId} />
+          </main>
+          <KnowledgeBasePanel />
+          <MemoryPanel />
+          <ArtifactsPanel />
+        </div>
       </div>
-    </div>
+      {hosts}
+    </>
   );
 }

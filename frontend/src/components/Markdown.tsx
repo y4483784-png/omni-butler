@@ -182,7 +182,7 @@ export function Markdown({
                       })
                     }
                   >
-                    在 Artifact 打开
+                    在产物中打开
                   </button>
                 </div>
                 <pre>

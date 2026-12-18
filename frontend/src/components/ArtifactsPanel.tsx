@@ -44,10 +44,10 @@ export function ArtifactsPanel() {
   const imgSrc = artifact.imageUrl || (artifact.content.startsWith("data:image") ? artifact.content : "");
 
   return (
-    <aside className="artifacts" data-code-theme="light" aria-label="Artifact 面板">
+    <aside className="artifacts" data-code-theme="light" aria-label="产物面板">
       <div className="artifacts-head">
         <div className="artifacts-meta">
-          <span className="artifacts-label">Artifact</span>
+          <span className="artifacts-label">{kind === "image" ? "图表" : kind === "document" ? "文档" : "代码"}</span>
           <span className="artifacts-title" title={artifact.title}>
             {artifact.title}
           </span>

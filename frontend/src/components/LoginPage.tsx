@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import { login, type AuthUser } from "../api/client";
+import { BrandMark } from "./BrandMark";
 
 type Props = {
   onLogin: (user: AuthUser) => void;
@@ -27,35 +28,38 @@ export function LoginPage({ onLogin }: Props) {
 
   return (
     <div className="auth-screen">
-      <form className="auth-card" onSubmit={onSubmit}>
-        <h1 className="auth-title">Omni-Butler</h1>
-        <p className="auth-sub">登录后使用您的个人会话与知识库</p>
-        <label className="auth-label">
-          用户名
-          <input
-            className="auth-input"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoComplete="username"
-            required
-          />
-        </label>
-        <label className="auth-label">
-          密码
-          <input
-            className="auth-input"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            required
-          />
-        </label>
-        {error ? <p className="auth-error">{error}</p> : null}
-        <button className="auth-submit" type="submit" disabled={busy}>
-          {busy ? "登录中…" : "登录"}
-        </button>
-      </form>
+      <div className="auth-stack">
+        <BrandMark size={40} />
+        <form className="auth-card" onSubmit={onSubmit}>
+          <h1 className="auth-title">Omni-Butler</h1>
+          <p className="auth-sub">登录后使用您的个人会话与知识库</p>
+          <label className="auth-label">
+            用户名
+            <input
+              className="auth-input"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
+              required
+            />
+          </label>
+          <label className="auth-label">
+            密码
+            <input
+              className="auth-input"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {error ? <p className="auth-error">{error}</p> : null}
+          <button className="auth-submit" type="submit" disabled={busy}>
+            {busy ? "登录中…" : "登录"}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import {
 } from "../api/client";
 import type { KbDocument } from "../api/client";
 import { useStore } from "../store/useStore";
+import { requestConfirm } from "./confirm";
 
 const ACCEPT = ".pdf,.docx,.xlsx,.csv,.txt,.md";
 
@@ -92,7 +93,7 @@ export function KnowledgeBasePanel() {
   }
 
   async function onDelete(id: number) {
-    if (!window.confirm("确定删除该文档及其分块？")) return;
+    if (!(await requestConfirm("确定删除该文档及其分块？"))) return;
     try {
       await deleteDocument(id);
       if (kbFocusIds.includes(id)) toggleKbFocus(id);

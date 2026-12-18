@@ -13,11 +13,12 @@ import {
   type DesktopSettings,
   type LocalDeviceStatus,
 } from "../desktop/bridge";
-import { useAdminDialog } from "./useAdminDialog";
+
+type DesktopSection = "general" | "models" | "updates";
 
 type Props = {
-  onClose: () => void;
-  onOpenDevices: () => void;
+  section: DesktopSection;
+  onOpenDevices?: () => void;
 };
 
 function mergeFlag(
@@ -58,8 +59,7 @@ function deviceStatusText(status: LocalDeviceStatus | null): string {
   return "本机设备尚未建立";
 }
 
-export function DesktopSettingsPanel({ onClose, onOpenDevices }: Props) {
-  const dialog = useAdminDialog(onClose);
+export function DesktopSettingsPanel({ section, onOpenDevices }: Props) {
   const [settings, setSettings] = useState<DesktopSettings>(DEFAULT_DESKTOP_SETTINGS);
   const [apiKey, setApiKey] = useState("");
   const [device, setDevice] = useState<LocalDeviceStatus | null>(null);
@@ -76,17 +76,19 @@ export function DesktopSettingsPanel({ onClose, onOpenDevices }: Props) {
       .catch((err) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "无法读取桌面设置");
       });
-    getLocalDeviceStatus()
-      .then((status) => {
-        if (!cancelled) setDevice(status);
-      })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "加载本机设备状态失败");
-      });
+    if (section === "general") {
+      getLocalDeviceStatus()
+        .then((status) => {
+          if (!cancelled) setDevice(status);
+        })
+        .catch((err) => {
+          if (!cancelled) setError(err instanceof Error ? err.message : "加载本机设备状态失败");
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [section]);
 
   async function onLogin(openAtLogin: boolean) {
     setError("");
@@ -161,82 +163,112 @@ export function DesktopSettingsPanel({ onClose, onOpenDevices }: Props) {
   }
 
   return (
-    <dialog className="admin-card" ref={dialog.ref} onClick={dialog.onClick} onCancel={dialog.onCancel}>
-      <h2>桌面设置</h2>
+    <div className="desktop-settings">
       {error ? <p className="auth-error">{error}</p> : null}
       {notice ? <p className="admin-ok">{notice}</p> : null}
-      <div className="desktop-settings">
-        <label className="desktop-switch">
-          <span>开机自动启动</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={settings.openAtLogin}
-            onChange={(event) => void onLogin(event.target.checked)}
-          />
-        </label>
-        <label className="desktop-switch">
-          <span>系统通知</span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={settings.notifications}
-            onChange={(event) => void onNotifications(event.target.checked)}
-          />
-        </label>
+      {section === "general" ? (
+        <>
+          <section className="set-section">
+            <div className="set-card">
+              <label className="set-row desktop-switch">
+                <span>开机自动启动</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={settings.openAtLogin}
+                  onChange={(event) => void onLogin(event.target.checked)}
+                />
+              </label>
+              <label className="set-row desktop-switch">
+                <span>系统通知</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  checked={settings.notifications}
+                  onChange={(event) => void onNotifications(event.target.checked)}
+                />
+              </label>
+            </div>
+          </section>
+          <section className="set-section">
+            <h3>本机设备</h3>
+            <div className="set-card">
+              <div className="set-row">
+                <div className="set-copy">
+                  <span>本机设备状态</span>
+                  <span className="set-hint">{deviceStatusText(device)}</span>
+                </div>
+                <div className="set-control">
+                  <button type="button" className="btn-secondary" onClick={onOpenDevices}>
+                    打开设备
+                  </button>
+                  <button type="button" className="btn-secondary" onClick={() => void onOpenLogs()}>
+                    打开日志目录
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </>
+      ) : null}
+      {section === "models" ? (
         <form className="desktop-llm-form" onSubmit={(event) => void onSaveLlm(event)}>
-          <label className="auth-label">
-            LLM Base URL
-            <input
-              className="auth-input"
-              value={settings.llmBaseUrl}
-              onChange={(event) => setSettings((current) => ({ ...current, llmBaseUrl: event.target.value }))}
-              autoComplete="off"
-            />
-          </label>
-          <label className="auth-label">
-            API Key
-            <input
-              className="auth-input"
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              autoComplete="new-password"
-            />
-          </label>
-          <button type="submit" className="btn-primary desktop-llm-save" disabled={busy}>
-            {busy ? "保存中…" : "保存"}
-          </button>
-        </form>
-        <div className="desktop-settings-status">
-          <p>当前版本 {settings.version}</p>
-          <p>{settings.updateMessage || "尚未检查更新"}</p>
+          <section className="set-section">
+            <div className="set-card set-card-form">
+              <label className="auth-label">
+                模型地址
+                <input
+                  className="auth-input"
+                  value={settings.llmBaseUrl}
+                  onChange={(event) => setSettings((current) => ({ ...current, llmBaseUrl: event.target.value }))}
+                  autoComplete="off"
+                />
+              </label>
+              <label className="auth-label">
+                密钥
+                <input
+                  className="auth-input"
+                  type="password"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  autoComplete="new-password"
+                />
+              </label>
+            </div>
+          </section>
           <div className="admin-actions">
-            <button type="button" className="ghost-btn" onClick={() => void onCheckUpdate()}>
+            <button type="submit" className="btn-primary" disabled={busy}>
+              {busy ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+      {section === "updates" ? (
+        <section className="set-section">
+          <div className="set-card">
+            <div className="set-row">
+              <div className="set-copy">
+                <span>当前版本</span>
+                <span className="set-hint">{settings.version || "—"}</span>
+              </div>
+            </div>
+            <div className="set-row">
+              <div className="set-copy">
+                <span>更新</span>
+                <span className="set-hint">{settings.updateMessage || "尚未检查更新"}</span>
+              </div>
+            </div>
+          </div>
+          <div className="admin-actions">
+            <button type="button" className="btn-secondary" onClick={() => void onCheckUpdate()}>
               检查更新
             </button>
             <button type="button" className="btn-primary" onClick={() => void onRestart()}>
               立即重启并更新
             </button>
           </div>
-        </div>
-        <div className="desktop-settings-status">
-          <p>本机设备状态 {deviceStatusText(device)}</p>
-          <div className="admin-actions">
-            <button type="button" className="ghost-btn" onClick={onOpenDevices}>
-              打开设备
-            </button>
-            <button type="button" className="ghost-btn" onClick={() => void onOpenLogs()}>
-              打开日志目录
-            </button>
-          </div>
-        </div>
-      </div>
-      <div className="admin-actions">
-        <button type="button" className="admin-cancel" onClick={onClose}>
-          关闭
-        </button>
-      </div>
-    </dialog>
+        </section>
+      ) : null}
+    </div>
   );
 }

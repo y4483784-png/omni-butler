@@ -26,6 +26,7 @@ import { ScheduleCard } from "./ScheduleCard";
 import { UpcomingEvents } from "./UpcomingEvents";
 import { MessageActions } from "./MessageActions";
 import { BrandMark } from "./BrandMark";
+import { showToast } from "./toast";
 import { EmptyState } from "./EmptyState";
 import { artifactButtonLabel, artifactFromPayload } from "../utils/artifact";
 import { foldThinking } from "../thinkingFold";
@@ -156,7 +157,7 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
       return true;
     } catch (err) {
       useStore.getState().setPendingSend(null);
-      window.alert(err instanceof Error ? err.message : "新建会话失败");
+      showToast(err instanceof Error ? err.message : "新建会话失败");
       return false;
     } finally {
       creatingRef.current = false;
