@@ -350,32 +350,35 @@ export function SessionSidebar({ user, onLogout }: Props) {
           ) : null}
         </div>
         {calendarStatus ? (
-          <span className="sidebar-calendar">
-            {calendarStatus.connected ? (
-              <>
-                <span className="sidebar-calendar-dot" aria-hidden="true" />
-                <span className="sidebar-calendar-email" title={calendarStatus.account_email}>
-                  {calendarStatus.account_email}
-                </span>
-                {calendarStatus.mail_access === false || calendarStatus.drive_access === false ? (
-                  <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
-                    {calendarStatus.mail_access === false && calendarStatus.drive_access === false
-                      ? "授权读取 Gmail 和 Drive"
-                      : calendarStatus.drive_access === false
-                        ? "授权读取 Drive"
-                        : "授权读取 Gmail"}
+          <>
+            <span className="sidebar-calendar">
+              {calendarStatus.connected ? (
+                <>
+                  <span className="sidebar-calendar-dot" aria-hidden="true" />
+                  <span className="sidebar-calendar-email" title={calendarStatus.account_email}>
+                    {calendarStatus.account_email}
+                  </span>
+                  <button type="button" className="sidebar-link" onClick={() => void onDisconnectCalendar()}>
+                    断开
                   </button>
-                ) : null}
-                <button type="button" className="sidebar-link" onClick={() => void onDisconnectCalendar()}>
-                  断开
+                </>
+              ) : (
+                <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
+                  连接 Google 日历
                 </button>
-              </>
-            ) : (
-              <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
-                连接 Google 日历
+              )}
+            </span>
+            {calendarStatus.connected &&
+            (calendarStatus.mail_access === false || calendarStatus.drive_access === false) ? (
+              <button type="button" className="sidebar-link sidebar-calendar-grant" onClick={() => void onConnectCalendar()}>
+                {calendarStatus.mail_access === false && calendarStatus.drive_access === false
+                  ? "授权读取 Gmail 和 Drive"
+                  : calendarStatus.drive_access === false
+                    ? "授权读取 Drive"
+                    : "授权读取 Gmail"}
               </button>
-            )}
-          </span>
+            ) : null}
+          </>
         ) : null}
         {calendarNotice ? <p className="sidebar-calendar-notice">{calendarNotice}</p> : null}
       </div>

@@ -326,6 +326,8 @@ button,
   overflow-y: auto;
   min-height: 0;
   padding-block: var(--ob-space-lg);
+  display: flex;
+  flex-direction: column;
 }
 .messages > .schedule-meta {
   max-width: 780px;
@@ -336,6 +338,12 @@ button,
   max-width: 780px;
   margin-inline: auto;
   padding-inline: 24px;
+  width: 100%;
+}
+.msg-stream:has(.empty-state) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
 }
 .msg-list > .row {
   content-visibility: auto;
@@ -1460,7 +1468,7 @@ button[data-desktop-confirm]:hover { background: var(--ob-accent-hover); }
 .sidebar-link:hover { background: var(--ob-bg-hover); }
 .sidebar-calendar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--ob-space-sm) var(--ob-space-md);
   min-width: 0;
@@ -1484,6 +1492,9 @@ button[data-desktop-confirm]:hover { background: var(--ob-accent-hover); }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ob-ink-2);
+}
+.sidebar-calendar-grant {
+  align-self: flex-start;
 }
 dialog.admin-card {
   width: min(420px, 92vw);
