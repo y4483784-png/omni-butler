@@ -1,0 +1,44 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  start[打开桌面程序]
+  lock[申请单实例锁]
+  ident[加载本机身份和口令]
+  wait[显示启动等待窗]
+  backend[拉起零 Docker 后端]
+  sqlite[打开本机库并清扫]
+  worker[拉起工具工人]
+  ui[打开明亮三栏界面]
+  tray[关窗后托盘继续]
+  update[检查并下载更新]
+  quiet[空闲时静默安装]
+  quit[托盘退出并停进程]
+
+  refuse[锁被占用则退出]
+  idfail[身份加载失败]
+  slow[慢启动继续等待]
+  fail[连续失败显示错误]
+  crash[崩溃后监督器重拉]
+  parent[父进程消失后自退]
+  skip[无安装标记则跳过]
+  fallback[静默失败改交互安装]
+
+  start --> lock
+  lock --> ident
+  ident --> wait
+  wait --> backend
+  backend --> sqlite
+  sqlite --> worker
+  worker --> ui
+  ui --> tray
+  tray --> update
+  update --> quiet
+  quiet --> quit
+
+  lock --> refuse
+  ident --> idfail
+  wait --> slow
+  backend --> fail
+  worker --> crash
+  ui --> parent
+  update --> skip
+  update --> fallback

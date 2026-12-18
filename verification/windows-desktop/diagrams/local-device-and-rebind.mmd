@@ -1,0 +1,32 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  secret[启动只生成本机密钥]
+  wait[工人等待设备绑定]
+  login[首次登录成功]
+  create[自动建立本机设备]
+  work[工作接口凭包头放行]
+  rebind[换账号后改绑同一行]
+  revoke[用户撤销本机设备]
+  stay[再登录仍保持撤销]
+  recreate[签名后重建本机设备]
+  resume[通知工人恢复领取]
+
+  refuse[缺包头或已撤销则拒绝]
+  web[浏览器重建被拒绝]
+  stale[过期签名被拒绝]
+  enroll[本机关闭旧登记接口]
+
+  secret --> wait
+  wait --> login
+  login --> create
+  create --> work
+  work --> rebind
+  rebind --> revoke
+  revoke --> stay
+  stay --> recreate
+  recreate --> resume
+
+  work --> refuse
+  recreate --> web
+  recreate --> stale
+  login --> enroll

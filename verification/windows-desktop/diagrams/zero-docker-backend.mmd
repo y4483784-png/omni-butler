@@ -1,0 +1,32 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  boot[桌面注入本机环境]
+  db[打开本机库]
+  blob[本机目录存图片]
+  incar[写下新投递世代]
+  sweep[清扫上一代投递]
+  serve[开始服务并托管页面]
+  write[写入口拿立刻写锁]
+  job[线程池跑后台作业]
+  beat[定时巡检和提醒]
+  stop[停机并收尾日志]
+
+  refuse[已有事务则写锁报错]
+  escape[越界文件键被拒绝]
+  hold[更新占用挡住新作业]
+  readonly[只读请求走普通事务]
+
+  boot --> db
+  db --> blob
+  blob --> incar
+  incar --> sweep
+  sweep --> serve
+  serve --> write
+  write --> job
+  job --> beat
+  beat --> stop
+
+  write --> refuse
+  blob --> escape
+  job --> hold
+  serve --> readonly

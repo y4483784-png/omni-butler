@@ -1,0 +1,51 @@
+---
+title: "确认卡与常驻工具工人"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Main
+    lg1: Aside
+    lg2: Ready
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  s0: 工人待命
+  s1: 只读任务已排队
+  s2: 确认卡等待用户
+  s3: 网页无法确认本机操作
+  s4: 确认已武装#65292;准备执行
+  s5: 工人已领取只读任务
+  s6: 确认后执行并续跑
+  s7: 只读任务直接完成
+  s8: 确认执行中工人崩溃
+  s9: 只读领取中工人崩溃
+  s10: 崩溃后回报结果丢失
+  s11: 只读任务崩溃后重做一次
+  [*] --> s0
+  s0 --> s1: 只读工具直接排队
+  s0 --> s2: 写改终端等操作弹出确认卡
+  s1 --> s5: 工人领取只读任务
+  s2 --> s3: 网页没有确认按钮和包头
+  s2 --> s4: 用户确认后武装执行
+  s4 --> s6: 确认任务执行并续跑
+  s4 --> s8: 武装后工人崩溃
+  s5 --> s7: 只读任务执行并回报
+  s5 --> s9: 只读执行中工人崩溃
+  s3 --> s6: 确认任务执行并续跑
+  s8 --> s10: 重启后不重做#65292;回报丢失
+  s9 --> s11: 只读任务允许重做一次
+  s3 --> s10: 重启后不重做#65292;回报丢失
+  s11 --> s7: 只读任务执行并回报
+  class s0 blue
+  class s1 blue
+  class s2 blue
+  class s3 orange
+  class s4 blue
+  class s5 blue
+  class s6 teal
+  class s7 teal
+  class s8 orange
+  class s9 orange
+  class s10 orange
+  class s11 orange

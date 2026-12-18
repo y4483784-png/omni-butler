@@ -1,0 +1,53 @@
+---
+title: "无签名空闲自动更新"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Main
+    lg1: Aside
+    lg2: Ready
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  s0: 尚未确认安装通道
+  s1: 没有安装标记#65292;跳过更新
+  s2: 安装版开始检查更新
+  s3: 校验失败#65292;不进入安装
+  s4: 更新包已下载并通过校验
+  s5: 用户已离开#65292;可以尝试安装
+  s6: 真实任务忙碌#65292;推迟安装
+  s7: 待确认卡片未满三十分钟
+  s8: 已拿到更新占用
+  s9: 空闲时静默安装
+  s10: 静默失败后改走交互安装
+  s11: 下次启动安静回到托盘
+  [*] --> s0
+  s0 --> s1: 无安装标记则跳过
+  s0 --> s2: 发现安装通道标记
+  s2 --> s3: 校验失败
+  s2 --> s4: 下载完成并记下校验通过
+  s4 --> s5: 锁屏#12289;空闲或藏窗足够久
+  s4 --> s6: 发现真实忙碌
+  s4 --> s7: 发现未到期确认卡
+  s5 --> s6: 发现真实忙碌
+  s5 --> s8: 拿到六十秒内的更新占用
+  s5 --> s7: 发现未到期确认卡
+  s6 --> s4: 忙碌结束
+  s7 --> s4: 等待满三十分钟后不再挡住
+  s6 --> s5: 忙碌结束
+  s8 --> s5: 占用超过六十秒#65292;本轮放弃
+  s8 --> s9: 静默安装并重启
+  s7 --> s5: 等待满三十分钟后不再挡住
+  s9 --> s10: 静默安装失败
+  s9 --> s11: 若先前藏窗则安静重开
+  class s0 blue
+  class s1 orange
+  class s2 blue
+  class s3 orange
+  class s4 teal
+  class s5 teal
+  class s6 orange
+  class s7 orange
+  class s8 teal
+  class s10 orange

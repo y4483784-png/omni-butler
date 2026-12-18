@@ -1,0 +1,23 @@
+TLC2 Version 2026.11.06.222357 (rev: d8fb231)
+Warning: Please run the Java VM, which executes TLC with a throughput optimized garbage collector, by passing the "-XX:+UseParallelGC" property.
+(Use the -nowarning option to disable this warning.)
+Running breadth-first search Model-Checking with fp 0 and seed 5041486881411770449 with 1 worker on 4 cores with 3746MB heap and 64MB offheap memory [pid: 6687] (Linux 6.12.120+ amd64, Ubuntu 21.0.13.0.3 64bit, MSBDiskFPSet, DiskStateQueue).
+Parsing file /tmp/win-diagrams/specs/overall/Overall.tla
+Parsing file /tmp/statechart-MPZi1b/statechart-sPUpQU/tmp-verdict-1/tlc-16913735119207096014/Integers.tla (jar:file:/agent/repos/omni-butler/verification/tlc/tla2tools.jar!/tla2sany/StandardModules/Integers.tla)
+Parsing file /tmp/statechart-MPZi1b/statechart-sPUpQU/tmp-verdict-1/tlc-16913735119207096014/Naturals.tla (jar:file:/agent/repos/omni-butler/verification/tlc/tla2tools.jar!/tla2sany/StandardModules/Naturals.tla)
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Overall
+Linting of module Overall
+Starting... (2026-12-18 00:57:57)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-18 00:57:57.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 8.9E-17
+81 states generated, 39 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 9.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-18 00:57:57)
+

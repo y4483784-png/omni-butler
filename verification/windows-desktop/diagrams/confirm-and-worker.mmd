@@ -1,0 +1,34 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  ready[工人已绑定本机设备]
+  pick[领取只读任务]
+  run[直接执行读取搜索]
+  report[回报结果继续领取]
+  card[危险操作弹出确认卡]
+  tap[用户点击确认]
+  arm[服务端武装这次执行]
+  doit[工人执行并回报]
+  resume[同一任务继续往下]
+
+  web[网页无法确认本机操作]
+  crash[武装后工人崩溃]
+  lost[重启后回报结果丢失]
+  redo[只读崩溃后重做一次]
+  bash[终端优先用内置命令行]
+  restart[重拉工人不带进程树]
+
+  ready --> pick
+  pick --> run
+  run --> report
+  report --> card
+  card --> tap
+  tap --> arm
+  arm --> doit
+  doit --> resume
+
+  card --> web
+  arm --> crash
+  crash --> lost
+  pick --> redo
+  doit --> bash
+  crash --> restart
