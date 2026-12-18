@@ -132,15 +132,17 @@ export function MeetingBriefCard({
         </div>
       ) : null}
       {button ? (
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={() => {
-            void connectGoogle().then((notice) => setConnectNotice(notice));
-          }}
-        >
-          {button}
-        </button>
+        <div className="schedule-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              void connectGoogle().then((notice) => setConnectNotice(notice));
+            }}
+          >
+            {button}
+          </button>
+        </div>
       ) : null}
       {connectNotice ? <p className="schedule-note">{connectNotice}</p> : null}
       {view.status === "choose" && candidates.length ? (

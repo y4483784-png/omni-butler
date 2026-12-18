@@ -101,7 +101,7 @@ export function KnowledgeBasePanel() {
     }
   }
 
-  function onDrop(event: DragEvent<HTMLDivElement>) {
+  function onDrop(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     setDragging(false);
     if (busy) return;
@@ -160,11 +160,11 @@ export function KnowledgeBasePanel() {
           hidden
           onChange={(e) => onUpload(e.target.files)}
         />
-        <div
+        <button
+          type="button"
           className={`kb-dropzone${dragging ? " is-drag" : ""}`}
-          onClick={() => {
-            if (!busy) inputRef.current?.click();
-          }}
+          disabled={busy}
+          onClick={() => inputRef.current?.click()}
           onDragEnter={(event) => {
             event.preventDefault();
             setDragging(true);
@@ -177,7 +177,7 @@ export function KnowledgeBasePanel() {
           onDrop={onDrop}
         >
           {busy ? "上传中…" : "上传文档"}
-        </div>
+        </button>
       </div>
       {err ? <div className="kb-error">{err}</div> : null}
       <ul className="kb-list">
