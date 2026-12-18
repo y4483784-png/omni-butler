@@ -69,6 +69,7 @@ test("ChatWindow keeps the old desktop attributes and the summary attribute", ()
   assert.match(source, /data-local-target/);
   assert.match(source, /data-local-args/);
   assert.match(source, /data-device-id/);
+  assert.match(source, /data-status/);
   const desktop = source.slice(source.indexOf('mode === "desktop"'), source.indexOf('mode === "send"') > 0 ? source.length : source.length);
   assert.equal(desktop.includes("scheduleCard.content"), false);
   assert.equal(desktop.includes("scheduleCard.arguments"), false);
