@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { setMessageFeedback } from "../api/client";
 import { startRegenerateStream } from "../services/chatStream";
+import { CopyIcon, RefreshIcon, ThumbDownIcon, ThumbUpIcon } from "./icons";
 
 type Props = {
   sessionId: number;
@@ -60,34 +61,40 @@ export function MessageActions({
 
   return (
     <div className="message-actions">
-      <button type="button" className="msg-action-btn" onClick={copyContent}>
-        {copied ? "已复制" : "复制"}
+      <button type="button" className="btn-icon" aria-label="复制" onClick={copyContent}>
+        <CopyIcon />
       </button>
+      <span className="sr-only" aria-live="polite">
+        {copied ? "已复制" : ""}
+      </span>
       <button
         type="button"
-        className="msg-action-btn"
+        className="btn-icon"
+        aria-label="重新生成"
         disabled={busy || !messageId}
         onClick={() => void regenerate()}
       >
-        重新生成
+        <RefreshIcon />
       </button>
       <button
         type="button"
-        className={`msg-action-btn ${feedback === "up" ? "active-up" : ""}`}
+        className={`btn-icon${feedback === "up" ? " is-chosen" : ""}`}
+        aria-label="赞"
         disabled={!messageId}
         onClick={() => void vote("up")}
         title="有帮助"
       >
-        赞
+        <ThumbUpIcon />
       </button>
       <button
         type="button"
-        className={`msg-action-btn ${feedback === "down" ? "active-down" : ""}`}
+        className={`btn-icon${feedback === "down" ? " is-chosen" : ""}`}
+        aria-label="踩"
         disabled={!messageId}
         onClick={() => void vote("down")}
         title="无帮助"
       >
-        踩
+        <ThumbDownIcon />
       </button>
     </div>
   );

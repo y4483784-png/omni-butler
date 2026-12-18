@@ -37,6 +37,13 @@ def serialize_message(m: Message) -> dict:
     reasoning = getattr(m, "reasoning", None)
     if not isinstance(reasoning, str) or not reasoning.strip():
         reasoning = None
+    created = getattr(m, "created_at", None)
+    if created is None:
+        created_at = ""
+    elif getattr(created, "tzinfo", None) is not None:
+        created_at = created.isoformat()
+    else:
+        created_at = f"{created.isoformat()}Z"
     return {
         "id": m.id,
         "role": m.role,
@@ -46,6 +53,7 @@ def serialize_message(m: Message) -> dict:
         "scheduleCard": schedule_card,
         "artifact": artifact,
         "feedback": fb if fb in ("up", "down") else None,
+        "created_at": created_at,
     }
 
 

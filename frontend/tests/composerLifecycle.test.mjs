@@ -117,7 +117,7 @@ test("removing a shown message releases its url, and the callers use this contro
   const revoked = [];
   releasePreviewUrls(previewUrls(messages), (url) => revoked.push(url));
   assert.deepEqual(revoked, ["blob:kept"]);
-  assert.match(source.window, /beginSend\(composerRef\.current, busy\)/);
+  assert.match(source.window, /beginSend\(composerRef\.current, busy \|\| creating\)/);
   assert.match(source.window, /rejectSend\(composerRef\.current, started\.claim, result\.detail\)/);
   assert.match(source.window, /setComposerText\(composerRef\.current, e\.target\.value\)/);
   assert.match(source.window, /removeComposerImage\(composerRef\.current, id\)/);

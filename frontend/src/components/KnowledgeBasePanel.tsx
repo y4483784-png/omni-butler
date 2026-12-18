@@ -46,7 +46,7 @@ function stagePct(d: KbDocument) {
 }
 
 export function KnowledgeBasePanel() {
-  const { kbPanelOpen, setKbPanelOpen, kbFocusIds, toggleKbFocus } = useStore();
+  const { kbPanelOpen, setKbPanelOpen, kbFocusIds, toggleKbFocus, useKb, setUseKb } = useStore();
   const [docs, setDocs] = useState<KbDocument[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -116,6 +116,14 @@ export function KnowledgeBasePanel() {
     <aside className="kb-panel" aria-label="知识库">
       <div className="kb-head">
         <span className="kb-title">知识库</span>
+        <label className="kb-toggle" title="勾选后强制走知识库检索；不勾选时由 LangGraph 自动判断">
+          <input
+            type="checkbox"
+            checked={useKb}
+            onChange={(e) => setUseKb(e.target.checked)}
+          />
+          强制知识库
+        </label>
         <button type="button" className="ghost-btn" onClick={() => setKbPanelOpen(false)}>
           ×
         </button>

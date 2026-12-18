@@ -5,11 +5,17 @@ import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { KnowledgeBasePanel } from "./components/KnowledgeBasePanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { LoginPage } from "./components/LoginPage";
-import { BotRail } from "./components/BotRail";
 import { useStore } from "./store/useStore";
-import { fetchMe, getCapabilities, listSessions, setUnauthorizedHandler, type AuthUser } from "./api/client";
+import {
+  fetchMe,
+  getCapabilities,
+  listSessions,
+  setUnauthorizedHandler,
+  type AuthUser,
+} from "./api/client";
 import { abortAllChatStreams } from "./services/chatStream";
 import { createDesktopNoticeWatch } from "./services/sessionWatch";
+import { latestSessionId } from "./utils/sessionGroups";
 
 export default function App() {
   const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, sidebarCollapsed, setSessions, resetWorkspace } =
@@ -66,8 +72,8 @@ export default function App() {
       .then((rows) => {
         setSessions(rows);
         const { activeId: current } = useStore.getState();
-        if (current != null && !rows.some((s) => s.id === current)) {
-          useStore.getState().setActive(null);
+        if (current == null || !rows.some((s) => s.id === current)) {
+          useStore.getState().setActive(latestSessionId(rows));
         }
       })
       .catch(() => {
@@ -96,7 +102,6 @@ export default function App() {
     <div
       className={`app app-shell${artifactOpen ? " with-artifact" : ""}${kbPanelOpen || memoryPanelOpen ? " with-kb" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}
     >
-      <BotRail />
       <SessionSidebar
         user={user}
         onLogout={() => {
@@ -107,11 +112,7 @@ export default function App() {
       />
       <div className="workspace">
         <main className="main chat-workspace">
-          {activeId ? (
-            <ChatWindow sessionId={activeId} />
-          ) : (
-            <div className="empty">从左侧选择或新建一个会话开始</div>
-          )}
+          <ChatWindow sessionId={activeId} />
         </main>
         <KnowledgeBasePanel />
         <MemoryPanel />

@@ -119,7 +119,7 @@ test("bright cards, pills, and the upcoming strip use the daylight tokens", () =
   assert.equal(window.getComputedStyle(upcoming).borderRadius, "12px");
   assert.equal(window.getComputedStyle(upcoming).boxShadow, "none");
   const primaryStyle = window.getComputedStyle(primary);
-  assert.equal(primaryStyle.backgroundColor, "#4462F6");
+  assert.equal(primaryStyle.backgroundColor, "#4D6BFE");
   assert.equal(primaryStyle.color, "#FFFFFF");
   assert.equal(primaryStyle.borderRadius, "999px");
   assert.equal(primaryStyle.borderTopStyle, "none");
