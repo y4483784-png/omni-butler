@@ -1080,6 +1080,8 @@ def complete_json_object(
     if is_stopped():
         raise GenerationStopped()
     if not settings.llm_api_key:
+        if settings.desktop_local_mode:
+            raise LLMStructuredError("还没有配置模型。请打开「桌面设置」，填写 API Key 后再试。")
         raise LLMStructuredError("未配置 LLM_API_KEY，无法进行工具规划")
 
     call = resolve(role)

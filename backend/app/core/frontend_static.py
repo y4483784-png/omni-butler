@@ -41,6 +41,9 @@ def mount_frontend(app: FastAPI, directory: str | Path) -> None:
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def frontend_spa(full_path: str):
+        normalized = full_path.replace("\\", "/").lstrip("/")
+        if normalized == "api" or normalized.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
         target = resolve_inside(root, full_path)
         if target is None:
             raise HTTPException(status_code=404)

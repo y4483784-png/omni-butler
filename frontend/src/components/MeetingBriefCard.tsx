@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { connectGoogle, formatPointedUtterance, type BriefEmail } from "../api/client";
 import { briefFromWire, consentLabel, viaLabel, type BriefPerson, type NormalizedBrief } from "../utils/briefFromWire";
 
@@ -43,6 +44,7 @@ export function MeetingBriefCard({
     .filter((line) => line.length > 0);
   const candidates = view.candidates;
   const button = consentLabel(view);
+  const [connectNotice, setConnectNotice] = useState("");
 
   return (
     <div className="schedule-card confirm-card">
@@ -128,10 +130,17 @@ export function MeetingBriefCard({
         </div>
       ) : null}
       {button ? (
-        <button type="button" className="ghost-btn" onClick={() => connectGoogle()}>
+        <button
+          type="button"
+          className="ghost-btn"
+          onClick={() => {
+            void connectGoogle().then((notice) => setConnectNotice(notice));
+          }}
+        >
           {button}
         </button>
       ) : null}
+      {connectNotice ? <p className="schedule-note">{connectNotice}</p> : null}
       {view.status === "choose" && candidates.length ? (
         <div className="schedule-slots">
           {candidates.map((item) => (

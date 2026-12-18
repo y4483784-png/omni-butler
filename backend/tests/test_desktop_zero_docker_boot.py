@@ -95,6 +95,14 @@ def test_static_host_rejects_traversal_and_sets_cache_headers(tmp_path):
     assert page.text == "desktop"
     assert page.headers["cache-control"] == "no-cache"
     assert client.get("/health").json()["status"] == "ok"
+    missing_api = client.get("/api/does-not-exist")
+    assert missing_api.status_code == 404
+    assert missing_api.headers["content-type"].startswith("application/json")
+    assert missing_api.json()["detail"]
+    assert "desktop" not in missing_api.text
+    missing_api_root = client.get("/api")
+    assert missing_api_root.status_code == 404
+    assert missing_api_root.headers["content-type"].startswith("application/json")
     assert resolve_inside(dist, "assets/../../index.html") is None
 
 

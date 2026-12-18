@@ -40,6 +40,7 @@ export function FollowupCard({
   const [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set());
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState("");
+  const [connectNotice, setConnectNotice] = useState("");
   const inflight = useRef(false);
   const done = useRef(new Set<string>());
 
@@ -57,9 +58,16 @@ export function FollowupCard({
     return (
       <div className="schedule-card confirm-card">
         <p>{text}</p>
-        <button type="button" className="ghost-btn" onClick={() => connectGoogle()}>
+        <button
+          type="button"
+          className="ghost-btn"
+          onClick={() => {
+            void connectGoogle().then((notice) => setConnectNotice(notice));
+          }}
+        >
           授权读取 Drive
         </button>
+        {connectNotice ? <p className="schedule-note">{connectNotice}</p> : null}
       </div>
     );
   }

@@ -1279,20 +1279,25 @@ button[data-desktop-confirm]:hover { background: var(--ob-accent-hover); }
 .auth-submit:disabled { opacity: 0.6; cursor: not-allowed; }
 .sidebar-foot {
   display: flex;
-  align-items: center;
-  gap: var(--ob-space-md);
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ob-space-sm);
   padding: var(--ob-space-md) var(--ob-space-base);
   border-top: 1px solid var(--ob-line);
   font-size: var(--ob-fs-label);
 }
 .sidebar-user {
-  flex: 1 1 4rem;
-  min-width: 4rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ob-ink-2);
+}
+.sidebar-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ob-space-sm) var(--ob-space-md);
 }
 .sidebar-link {
   border: none;
@@ -1304,11 +1309,17 @@ button[data-desktop-confirm]:hover { background: var(--ob-accent-hover); }
 }
 .sidebar-link:hover { background: var(--ob-bg-hover); }
 .sidebar-calendar {
-  flex: 1 0 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ob-space-md);
+  gap: var(--ob-space-sm) var(--ob-space-md);
   min-width: 0;
+}
+.sidebar-calendar-notice {
+  margin: 0;
+  color: var(--ob-ink-2);
+  font-size: var(--ob-fs-label);
+  line-height: var(--ob-lh-body-ui);
 }
 .sidebar-calendar-email {
   min-width: 0;
@@ -1345,6 +1356,16 @@ dialog.admin-card::backdrop { background: var(--ob-scrim); }
 .desktop-settings {
   display: grid;
   gap: var(--ob-space-lg);
+}
+.desktop-llm-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ob-space-md);
+}
+.desktop-llm-form .auth-label { margin-bottom: 0; }
+.desktop-llm-save {
+  width: 100%;
+  margin-top: var(--ob-space-xs);
 }
 .desktop-switch {
   display: flex;

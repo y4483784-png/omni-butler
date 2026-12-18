@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getLocalDeviceStatus, listDevices, revokeDevice, type DesktopDevice } from "../api/client";
 import { isDesktopShell, recreateLocalDevice, type LocalDeviceStatus } from "../desktop/bridge";
+import { formatLocalDateTime } from "../utils/localTime";
 import { useAdminDialog } from "./useAdminDialog";
 
 type Props = {
@@ -96,7 +97,7 @@ export function DevicesPanel({ onClose }: Props) {
             {rows.map((row) => (
               <tr key={row.id}>
                 <td>{row.label}</td>
-                <td>{row.created_at.replace("T", " ").slice(0, 19)}</td>
+                <td>{formatLocalDateTime(row.created_at)}</td>
                 <td>
                   <button
                     type="button"

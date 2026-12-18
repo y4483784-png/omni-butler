@@ -596,6 +596,8 @@ export interface GoogleCalendarStatus {
   mail_access?: boolean;
   drive_access?: boolean;
   meet_access?: boolean;
+  configured?: boolean;
+  config_error?: string;
 }
 
 export interface BriefMeeting {
@@ -655,8 +657,17 @@ export interface MeetingBrief {
   said?: string;
 }
 
-export function connectGoogle(): void {
+export async function connectGoogle(): Promise<string> {
+  try {
+    const status = await googleCalendarStatus();
+    if (status.configured === false) {
+      return status.config_error || "还没有配置 Google 日历，暂时不能连接。";
+    }
+  } catch (err) {
+    return err instanceof Error ? err.message : "无法读取日历连接状态";
+  }
   window.location.assign("/api/calendar/google/connect");
+  return "";
 }
 
 export function formatPointedUtterance(event: { title: string; start_at: string; all_day?: boolean }): string {

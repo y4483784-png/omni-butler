@@ -15,7 +15,8 @@
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "happy-dom": "^21.0.4"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

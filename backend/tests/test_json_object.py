@@ -226,6 +226,22 @@ def test_missing_api_key_raises_structured_without_a_call(monkeypatch):
         complete_json_object([{"role": "user", "content": "hi"}], RouterDecision, role=Role.ROUTER)
 
 
+def test_desktop_missing_api_key_asks_for_desktop_settings(monkeypatch):
+    from app.core import llm as llm_mod
+
+    monkeypatch.setattr(llm_mod.settings, "llm_api_key", "")
+    monkeypatch.setattr(llm_mod.settings, "desktop_local_mode", True)
+
+    def boom():
+        raise AssertionError("client must not be built")
+
+    monkeypatch.setattr(llm_mod, "_get_sync_client", boom)
+    with pytest.raises(LLMStructuredError, match="桌面设置") as raised:
+        complete_json_object([{"role": "user", "content": "hi"}], RouterDecision, role=Role.ROUTER)
+    assert "LLM_API_KEY" not in str(raised.value)
+    assert "工具规划" not in str(raised.value)
+
+
 def test_critique_draft_rate_limit_propagates(monkeypatch):
     calls, sleeps = _install(monkeypatch, [_RateLimitError("slow down")])
     with pytest.raises(LLMInfraError):

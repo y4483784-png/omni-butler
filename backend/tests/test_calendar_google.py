@@ -359,6 +359,28 @@ def test_missing_client_id_returns_clear_error(auth_client: TestClient, monkeypa
     assert "accounts.google.com" not in response.text
 
 
+def test_google_status_reports_unconfigured_oauth(auth_client: TestClient, monkeypatch):
+    monkeypatch.setattr(settings, "google_oauth_client_id", "")
+    monkeypatch.setattr(settings, "calendar_token_key", FERNET_KEY)
+    response = auth_client.get("/api/calendar/google/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["connected"] is False
+    assert body["account_email"] == ""
+    assert body["configured"] is False
+    assert "Google 日历" in body["config_error"]
+    assert "GOOGLE_OAUTH_CLIENT_ID" not in body["config_error"]
+
+
+def test_google_status_reports_configured_oauth(auth_client: TestClient, oauth_ready):
+    response = auth_client.get("/api/calendar/google/status")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["configured"] is True
+    assert body.get("config_error", "") == ""
+    assert body["connected"] is False
+
+
 def test_connect_redirects_with_offline_consent_and_exact_scopes(
     auth_client: TestClient, oauth_ready
 ):
@@ -710,6 +732,8 @@ def test_second_row_and_different_sub_rejected_disconnect_clears_status(
             "mail_access": False,
             "drive_access": False,
             "meet_access": False,
+            "configured": True,
+            "config_error": "",
         }
         assert any(call["url"].endswith("/users/me/settings/timezone") for call in fake_google.calls)
         assert all("/events" not in call["url"] for call in fake_google.calls)

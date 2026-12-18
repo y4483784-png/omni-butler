@@ -49,10 +49,20 @@ if (contextBridge && typeof contextBridge.exposeInMainWorld === "function") {
 const LEGACY = [];
 const WORKER_ACTIONS = ["write_file", "patch", "terminal", "process_manage"];
 
+function cardAwaitsConfirm(block) {
+  const status = String(block.getAttribute("data-status") || "draft").trim().toLowerCase();
+  return status === "" || status === "draft" || status === "pending";
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   const armDesktopCards = () => {
     for (const block of document.querySelectorAll("[data-mode='desktop']")) {
-      if (block.querySelector("button[data-desktop-confirm]")) continue;
+      const existing = block.querySelector("button[data-desktop-confirm]");
+      if (!cardAwaitsConfirm(block)) {
+        if (existing) existing.remove();
+        continue;
+      }
+      if (existing) continue;
       const action = block.getAttribute("data-action") || "";
       const worker = WORKER_ACTIONS.includes(action);
       const deviceText = block.getAttribute("data-device-id") || "";
@@ -93,5 +103,10 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   };
   armDesktopCards();
-  new MutationObserver(armDesktopCards).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(armDesktopCards).observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-status", "data-mode", "data-action"],
+  });
 });
