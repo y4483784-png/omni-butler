@@ -732,6 +732,8 @@ def test_second_row_and_different_sub_rejected_disconnect_clears_status(
             "mail_access": False,
             "drive_access": False,
             "meet_access": False,
+            "configured": True,
+            "config_error": "",
         }
         assert any(call["url"].endswith("/users/me/settings/timezone") for call in fake_google.calls)
         assert all("/events" not in call["url"] for call in fake_google.calls)

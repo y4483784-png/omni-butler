@@ -27,6 +27,7 @@ import { UpcomingEvents } from "./UpcomingEvents";
 import { MessageActions } from "./MessageActions";
 import { artifactButtonLabel, artifactFromPayload } from "../utils/artifact";
 import { foldThinking } from "../thinkingFold";
+import { jobGoalLabel, jobStatusLabel } from "../utils/jobStatus";
 
 const MAX_CHARS = 10000;
 
@@ -216,7 +217,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
           .filter((job) => job.status === "running" || job.status === "waiting_person")
           .map((job) => (
             <p key={job.id} className="schedule-meta">
-              {job.status} {job.goal}
+              {jobStatusLabel(job.status)} {jobGoalLabel(job.goal)}
               {job.unresolved_call_id ? ` ${job.unresolved_call_id}` : ""}
               {job.unresolved_sentence ? ` ${job.unresolved_sentence}` : ""}
             </p>
@@ -475,6 +476,7 @@ function MessageRow({
           data-local-target={m.scheduleCard.local_target ?? ""}
           data-local-args={JSON.stringify(m.scheduleCard.local_args ?? [])}
           data-device-id={typeof m.scheduleCard.device_id === "number" ? String(m.scheduleCard.device_id) : undefined}
+          data-status={m.scheduleCard.phase ?? "draft"}
         >
           <div className="schedule-head">
             <strong>{desktopActionTitle(m.scheduleCard.action ?? "")}</strong>

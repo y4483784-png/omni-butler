@@ -21,8 +21,7 @@ test("external http(s) navigations open in the system browser", async () => {
     url: "https://example.com/docs",
   });
   assert.deepEqual(decideNavigation("https://accounts.google.com/o/oauth2/v2/auth", origin), {
-    action: "external",
-    url: "https://accounts.google.com/o/oauth2/v2/auth",
+    action: "allow",
   });
 });
 
@@ -77,4 +76,24 @@ test("the main window wires the navigation guards", () => {
   assert.match(main, /will-navigate/);
   assert.match(main, /openExternal/);
   assert.match(main, /externalNavigation/);
+});
+
+test("a raw API error page returns the window to the app", async () => {
+  const { recoverApiErrorPage } = await loadNavigation();
+  const loaded = [];
+  assert.equal(
+    recoverApiErrorPage(
+      `${origin}/api/calendar/google/connect`,
+      400,
+      origin,
+      (home) => loaded.push(home),
+    ),
+    true,
+  );
+  assert.deepEqual(loaded, [`${origin}/`]);
+  assert.equal(
+    recoverApiErrorPage(`${origin}/chat/1`, 200, origin, (home) => loaded.push(home)),
+    false,
+  );
+  assert.deepEqual(loaded, [`${origin}/`]);
 });

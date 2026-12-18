@@ -933,6 +933,8 @@ async def chat(
                     raise
                 except RouterError as e:
                     err_content = str(e) if str(e).startswith("工具规划失败") else f"工具规划失败：{e}"
+                    if settings.desktop_local_mode and "桌面设置" in err_content:
+                        err_content = "还没有配置模型。请打开「桌面设置」，填写 API Key 后再试。"
                     logger.warning("router failed: %s", e)
                     if not acc:
                         acc.append(err_content)

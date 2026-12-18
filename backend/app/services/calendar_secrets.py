@@ -151,6 +151,12 @@ def oauth_configuration_error() -> str | None:
     return None
 
 
+def oauth_user_configuration_error() -> str:
+    if oauth_configuration_error():
+        return "还没有配置 Google 日历，暂时不能连接。"
+    return ""
+
+
 def app_home_url() -> str:
     raw = (settings.cors_origins or "").split(",")[0].strip()
     if not raw or raw == "*":
@@ -206,6 +212,7 @@ def _meet_access(scopes: str) -> bool:
 
 
 def _status_body(*, connected: bool, account_email: str, timezone: str, scopes: str) -> dict:
+    config_error = oauth_user_configuration_error()
     return {
         "connected": connected,
         "account_email": account_email,
@@ -213,6 +220,8 @@ def _status_body(*, connected: bool, account_email: str, timezone: str, scopes: 
         "mail_access": _mail_access(scopes) if connected else False,
         "drive_access": _drive_access(scopes) if connected else False,
         "meet_access": _meet_access(scopes) if connected else False,
+        "configured": config_error == "",
+        "config_error": config_error,
     }
 
 

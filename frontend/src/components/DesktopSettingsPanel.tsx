@@ -184,7 +184,7 @@ export function DesktopSettingsPanel({ onClose, onOpenDevices }: Props) {
             onChange={(event) => void onNotifications(event.target.checked)}
           />
         </label>
-        <form className="desktop-settings" onSubmit={(event) => void onSaveLlm(event)}>
+        <form className="desktop-llm-form" onSubmit={(event) => void onSaveLlm(event)}>
           <label className="auth-label">
             LLM Base URL
             <input
@@ -204,11 +204,9 @@ export function DesktopSettingsPanel({ onClose, onOpenDevices }: Props) {
               autoComplete="new-password"
             />
           </label>
-          <div className="admin-actions">
-            <button type="submit" className="btn-primary" disabled={busy}>
-              {busy ? "保存中…" : "保存"}
-            </button>
-          </div>
+          <button type="submit" className="btn-primary desktop-llm-save" disabled={busy}>
+            {busy ? "保存中…" : "保存"}
+          </button>
         </form>
         <div className="desktop-settings-status">
           <p>当前版本 {settings.version}</p>

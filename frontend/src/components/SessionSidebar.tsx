@@ -45,6 +45,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
+  const [calendarNotice, setCalendarNotice] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -110,8 +111,10 @@ export function SessionSidebar({ user, onLogout }: Props) {
     }
   }
 
-  function onConnectCalendar() {
-    connectGoogle();
+  async function onConnectCalendar() {
+    setCalendarNotice("");
+    const notice = await connectGoogle();
+    if (notice) setCalendarNotice(notice);
   }
 
   async function onDisconnectCalendar() {
@@ -197,33 +200,35 @@ export function SessionSidebar({ user, onLogout }: Props) {
         <span className="sidebar-user" title={user.username}>
           {user.name || user.username}
         </span>
-        <button type="button" className="sidebar-link" onClick={() => setPasswordOpen(true)}>
-          改密
-        </button>
-        <button type="button" className="sidebar-link" onClick={() => setDevicesOpen(true)}>
-          设备
-        </button>
-        {isDesktopShell() ? (
-          <button type="button" className="sidebar-link" onClick={() => setDesktopOpen(true)}>
-            桌面设置
+        <div className="sidebar-foot-links">
+          <button type="button" className="sidebar-link" onClick={() => setPasswordOpen(true)}>
+            改密
           </button>
-        ) : null}
-        {user.is_admin ? (
-          <button type="button" className="sidebar-link" onClick={() => setAdminOpen(true)}>
-            用户
+          <button type="button" className="sidebar-link" onClick={() => setDevicesOpen(true)}>
+            设备
           </button>
-        ) : null}
-        {user.is_admin ? (
-          <button type="button" className="sidebar-link" onClick={() => setAuditOpen(true)}>
-            审计
+          {isDesktopShell() ? (
+            <button type="button" className="sidebar-link" onClick={() => setDesktopOpen(true)}>
+              桌面设置
+            </button>
+          ) : null}
+          {user.is_admin ? (
+            <button type="button" className="sidebar-link" onClick={() => setAdminOpen(true)}>
+              用户
+            </button>
+          ) : null}
+          {user.is_admin ? (
+            <button type="button" className="sidebar-link" onClick={() => setAuditOpen(true)}>
+              审计
+            </button>
+          ) : null}
+          <button type="button" className="sidebar-link" onClick={() => setMemoryPanelOpen(true)}>
+            记忆
           </button>
-        ) : null}
-        <button type="button" className="sidebar-link" onClick={() => setMemoryPanelOpen(true)}>
-          记忆
-        </button>
-        <button type="button" className="sidebar-link" onClick={handleLogout}>
-          退出
-        </button>
+          <button type="button" className="sidebar-link" onClick={handleLogout}>
+            退出
+          </button>
+        </div>
         {calendarStatus ? (
           <span className="sidebar-calendar">
             {calendarStatus.connected ? (
@@ -232,7 +237,7 @@ export function SessionSidebar({ user, onLogout }: Props) {
                   {calendarStatus.account_email}
                 </span>
                 {calendarStatus.mail_access === false || calendarStatus.drive_access === false ? (
-                  <button type="button" className="sidebar-link" onClick={onConnectCalendar}>
+                  <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
                     {calendarStatus.mail_access === false && calendarStatus.drive_access === false
                       ? "授权读取 Gmail 和 Drive"
                       : calendarStatus.drive_access === false
@@ -245,12 +250,13 @@ export function SessionSidebar({ user, onLogout }: Props) {
                 </button>
               </>
             ) : (
-              <button type="button" className="sidebar-link" onClick={onConnectCalendar}>
+              <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
                 连接 Google 日历
               </button>
             )}
           </span>
         ) : null}
+        {calendarNotice ? <p className="sidebar-calendar-notice">{calendarNotice}</p> : null}
       </div>
       {adminOpen ? <UserAdminPanel onClose={() => setAdminOpen(false)} /> : null}
       {passwordOpen ? <ChangePasswordPanel onClose={() => setPasswordOpen(false)} /> : null}

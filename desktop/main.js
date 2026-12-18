@@ -24,6 +24,11 @@ const {
   terminateChild,
 } = require("./src/main/backendSupervisor");
 const { bundledGitBash, createWorkerSupervisor } = require("./src/main/workerSupervisor");
+const {
+  handleWillNavigate,
+  recoverApiErrorPage,
+  windowOpenHandler,
+} = require("./src/main/externalNavigation");
 const { activateExistingWindow, createSingleInstance } = require("./src/main/singleInstance");
 const { createStartWindow, renderStartState, startPage } = require("./src/main/startWindow");
 const { createSettingsStore, publicDesktopSettings } = require("./src/main/settingsStore");
@@ -536,6 +541,21 @@ function openMain(origin, reveal) {
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
     },
+  });
+  const openExternal = (href) => {
+    void shell.openExternal(href);
+  };
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => windowOpenHandler(url, openExternal));
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    handleWillNavigate(event, url, origin, openExternal);
+  });
+  mainWindow.webContents.on("will-redirect", (event, url) => {
+    handleWillNavigate(event, url, origin, openExternal);
+  });
+  mainWindow.webContents.on("did-navigate", (_event, url, httpResponseCode) => {
+    recoverApiErrorPage(url, httpResponseCode, origin, (home) => {
+      void mainWindow.loadURL(home);
+    });
   });
   mainWindow.on("close", (event) => {
     const result = handleMainClose({
