@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { SessionSummary, ChatMsg, SessionJobRow, Capabilities } from "../api/client";
+import type { ChatImagePayload, LocalImagePreview } from "../chatImage";
 import { previewUrls, releasePreviewUrls } from "../composerImages";
 
 import type { ChartPoint } from "../utils/chartPoints";
@@ -29,6 +30,12 @@ export interface SessionChatState {
 
 export const DEFAULT_BOT_ID = "default";
 
+export type PendingSend = {
+  text: string;
+  images?: ChatImagePayload[];
+  localImages?: LocalImagePreview[];
+};
+
 interface StoreState {
   sessions: SessionSummary[];
   activeId: number | null;
@@ -42,7 +49,7 @@ interface StoreState {
   memoryPanelOpen: boolean;
   kbFocusIds: number[];
   sidebarCollapsed: boolean;
-  pendingSend: { text: string } | null;
+  pendingSend: PendingSend | null;
   setSessions: (s: SessionSummary[]) => void;
   setActive: (id: number | null) => void;
   updateSessionTitle: (id: number, title: string) => void;
@@ -59,7 +66,7 @@ interface StoreState {
   toggleSidebar: () => void;
   toggleKbFocus: (id: number) => void;
   clearKbFocus: () => void;
-  setPendingSend: (pending: { text: string } | null) => void;
+  setPendingSend: (pending: PendingSend | null) => void;
   resetWorkspace: () => void;
 }
 

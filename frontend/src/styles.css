@@ -17,7 +17,6 @@ select {
 }
 
 button,
-.session-list .session-group-items li,
 .auth-input,
 .ghost-btn,
 .send-btn,
@@ -57,68 +56,31 @@ button,
   min-height: 0;
   min-width: 0;
 }
-.sidebar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ob-space-md);
-  min-height: 52px;
-  padding: 0 var(--ob-space-lg);
-  border-bottom: 1px solid var(--ob-line);
+.sidebar-bots {
+  flex: 1;
+  min-height: 0;
+  padding: var(--ob-space-md);
 }
-.sidebar-brand {
+.sidebar-bot {
   display: flex;
   align-items: center;
   gap: var(--ob-space-md);
-  min-width: 0;
+  width: 100%;
+  border: none;
+  background: var(--ob-bg-active);
+  color: var(--ob-ink);
+  cursor: pointer;
+  padding: 9px var(--ob-space-md);
+  border-radius: var(--ob-r-row);
+  text-align: left;
 }
+.sidebar-bot:hover { background: var(--ob-bg-active); }
 .brand-mark { flex-shrink: 0; display: block; }
 .brand {
   font-size: var(--ob-fs-title-card);
   font-weight: var(--ob-fw-title-card);
   line-height: var(--ob-lh-title-card);
   min-width: 0;
-}
-.sidebar-new {
-  background: var(--ob-bg-card);
-  border: 1px solid var(--ob-line);
-}
-.sidebar-search {
-  display: flex;
-  align-items: center;
-  gap: var(--ob-space-sm);
-  margin: var(--ob-space-md) var(--ob-space-md) 0;
-  padding: 0 var(--ob-space-md);
-  min-height: 32px;
-  border: 1px solid var(--ob-line);
-  border-radius: var(--ob-r-pill);
-  background: var(--ob-bg-card);
-  color: var(--ob-ink-3);
-}
-.sidebar-search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--ob-ink);
-  font-size: var(--ob-fs-body-ui);
-}
-.session-search-empty {
-  padding: var(--ob-space-lg) var(--ob-space-md);
-  color: var(--ob-ink-3);
-  font-size: var(--ob-fs-body-ui);
-  cursor: default;
-}
-.session-row-actions {
-  display: none;
-  align-items: center;
-  flex-shrink: 0;
-}
-.session-list .session-group-items li:hover .session-row-actions,
-.session-list .session-group-items li:focus-within .session-row-actions,
-.session-list .session-group-items li.active .session-row-actions {
-  display: inline-flex;
 }
 .new-btn {
   border: 1px solid var(--ob-line-2);
@@ -130,57 +92,6 @@ button,
   font-size: var(--ob-fs-body-ui);
 }
 .new-btn:hover { background: var(--ob-bg-hover); }
-.session-list { list-style: none; margin: 0; padding: var(--ob-space-md); overflow-y: auto; flex: 1; }
-.session-group { list-style: none; padding: 0; margin: 0; }
-.session-group-label {
-  font-size: var(--ob-fs-label);
-  font-weight: var(--ob-fw-label);
-  line-height: var(--ob-lh-label);
-  color: var(--ob-ink-3);
-  letter-spacing: normal;
-  text-transform: none;
-  padding: var(--ob-space-md) var(--ob-space-md) var(--ob-space-xs);
-  cursor: default;
-  user-select: none;
-}
-.session-group:first-child .session-group-label { padding-top: var(--ob-space-2xs); }
-.session-group-items { list-style: none; margin: 0; padding: 0; }
-.session-list .session-group-items li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ob-space-sm);
-  padding: 9px var(--ob-space-md);
-  border-radius: var(--ob-r-row);
-  cursor: pointer;
-  font-size: var(--ob-fs-body-ui);
-}
-.session-list .session-group-items li:hover { background: var(--ob-bg-hover); }
-.session-list .session-group-items li.active { background: var(--ob-bg-active); }
-.session-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.session-generating { color: var(--ob-ink-2); }
-.session-rename {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid var(--ob-line-2);
-  border-radius: var(--ob-r-control-sm);
-  padding: var(--ob-space-xs) var(--ob-space-sm);
-  font-size: var(--ob-fs-body-ui);
-  font-family: inherit;
-  background: var(--ob-bg-card);
-  color: var(--ob-ink);
-  outline: none;
-}
-.session-rename:focus {
-  border-color: var(--ob-accent);
-  box-shadow: 0 0 0 3px var(--ob-accent-soft);
-}
 .del-btn {
   border: none;
   background: transparent;
@@ -255,7 +166,8 @@ button,
   margin: 0;
   padding: 4px 14px;
   border-radius: var(--ob-r-pill);
-  background: var(--ob-bg-sidebar);
+  background: var(--ob-bg-bubble);
+  border: 1px solid var(--ob-line-2);
   text-align: center;
 }
 .btn-icon.sidebar-toggle {
@@ -481,13 +393,30 @@ button,
   font-size: var(--ob-fs-body-chat);
   font-weight: var(--ob-fw-body-chat);
   line-height: var(--ob-lh-body-chat);
-  min-height: 24px;
+  min-height: 36px;
   max-height: 180px;
   padding: var(--ob-space-sm) 0;
   field-sizing: content;
-  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ob-scrollbar-thumb) transparent;
 }
-.composer-bar[data-composer="single"] textarea { height: 24px; }
+.composer-bar textarea::-webkit-scrollbar {
+  width: 8px;
+}
+.composer-bar textarea::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.composer-bar textarea::-webkit-scrollbar-thumb {
+  background: var(--ob-scrollbar-thumb);
+  border-radius: 999px;
+}
+.composer-bar textarea::-webkit-scrollbar-track {
+  background: transparent;
+}
 .composer-bar[data-composer="multi"] textarea { min-height: 48px; }
 .attach-btn,
 .send-btn {
@@ -516,7 +445,12 @@ button,
   color: var(--ob-accent-ink);
 }
 .send-btn:hover:not(:disabled) { background: var(--ob-accent-hover); }
-.send-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.send-btn:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background: #D4D4D4;
+  color: #5E5E5E;
+}
 .send-btn.is-stop {
   background: var(--ob-ink);
   color: var(--ob-user-ink);
@@ -1164,11 +1098,6 @@ button[data-desktop-confirm]:hover { background: var(--ob-accent-hover); }
   width: min(360px, 100%);
 }
 .empty-state-prompt { width: 100%; }
-.empty-state-hint {
-  margin: 0;
-  color: var(--ob-ink-3);
-  font-size: var(--ob-fs-body-ui);
-}
 .desktop-command {
   display: block;
   margin-top: var(--ob-space-sm);
@@ -1625,7 +1554,6 @@ dialog.admin-card.audit-card { width: min(720px, 94vw); }
 @media (hover: none) {
   .message-actions .btn-icon { opacity: 1; }
   .message-actions .btn-icon:disabled { opacity: 0.4; }
-  .session-row-actions { display: inline-flex; }
 }
 
 @media (max-width: 759px) {
@@ -1640,9 +1568,6 @@ dialog.admin-card.audit-card { width: min(720px, 94vw); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .session-generating {
-    animation: pulse-dot 1s var(--ob-ease) infinite;
-  }
   .thinking .dot {
     animation: blink 1.2s var(--ob-ease) infinite both;
   }
@@ -1650,10 +1575,6 @@ dialog.admin-card.audit-card { width: min(720px, 94vw); }
   .thinking .dot:nth-child(3) { animation-delay: 0.4s; }
   .artifacts {
     animation: slideIn var(--ob-dur-modal) var(--ob-ease);
-  }
-  @keyframes pulse-dot {
-    0%, 100% { opacity: 0.35; }
-    50% { opacity: 1; }
   }
   @keyframes blink {
     0%, 80%, 100% { opacity: 0.2; transform: scale(0.8); }

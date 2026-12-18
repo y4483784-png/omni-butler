@@ -2,12 +2,11 @@ import { useStore } from "../store/useStore";
 import { BrandMark } from "./BrandMark";
 
 type Props = {
-  hint?: boolean;
   disabled?: boolean;
   onPick: (text: string) => void;
 };
 
-export function EmptyState({ hint = false, disabled = false, onPick }: Props) {
+export function EmptyState({ disabled = false, onPick }: Props) {
   const kbEnabled = useStore((s) => s.kbEnabled);
   const prompts = [
     "今天有什么安排",
@@ -32,7 +31,6 @@ export function EmptyState({ hint = false, disabled = false, onPick }: Props) {
           </button>
         ))}
       </div>
-      {hint ? <p className="empty-state-hint">也可以从左侧打开已有会话</p> : null}
     </div>
   );
 }

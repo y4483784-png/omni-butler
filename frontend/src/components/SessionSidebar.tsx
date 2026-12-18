@@ -1,28 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store/useStore";
 import {
-  listSessions,
-  createSession,
-  deleteSession,
-  renameSession,
   logout,
   googleCalendarStatus,
   disconnectGoogleCalendar,
   connectGoogle,
   type AuthUser,
   type GoogleCalendarStatus,
-  type SessionSummary,
 } from "../api/client";
-import { isSessionBusy } from "../services/chatStream";
 import { UserAdminPanel } from "./UserAdminPanel";
 import { ChangePasswordPanel } from "./ChangePasswordPanel";
 import { DevicesPanel } from "./DevicesPanel";
 import { AuditPanel } from "./AuditPanel";
-import { groupSessions } from "../utils/sessionGroups";
+import { latestSessionId } from "../utils/sessionGroups";
 import { isDesktopShell } from "../desktop/bridge";
 import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import { BrandMark } from "./BrandMark";
-import { PencilIcon, PlusIcon, SearchIcon, TrashIcon } from "./icons";
 
 type Props = {
   user: AuthUser;
@@ -35,18 +28,6 @@ function userInitial(user: AuthUser): string {
 }
 
 export function SessionSidebar({ user, onLogout }: Props) {
-  const {
-    sessions,
-    activeId,
-    sessionChats,
-    setSessions,
-    setActive,
-    updateSessionTitle,
-    clearSessionChat,
-  } = useStore();
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [draft, setDraft] = useState("");
-  const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
@@ -55,7 +36,6 @@ export function SessionSidebar({ user, onLogout }: Props) {
   const [auditOpen, setAuditOpen] = useState(false);
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const [calendarNotice, setCalendarNotice] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,10 +51,6 @@ export function SessionSidebar({ user, onLogout }: Props) {
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (editingId != null) inputRef.current?.focus();
-  }, [editingId]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -93,51 +69,6 @@ export function SessionSidebar({ user, onLogout }: Props) {
       window.removeEventListener("mousedown", onPointer);
     };
   }, [menuOpen]);
-
-  async function refresh() {
-    setSessions(await listSessions());
-  }
-
-  async function onNew() {
-    try {
-      const s = await createSession();
-      await refresh();
-      setActive(s.id);
-    } catch (err) {
-      window.alert(err instanceof Error ? err.message : "新建会话失败");
-    }
-  }
-
-  async function onDelete(id: number, e: React.MouseEvent) {
-    e.stopPropagation();
-    if (!window.confirm("确定删除该会话吗？删除后内容将无法恢复。")) return;
-    try {
-      await deleteSession(id);
-      clearSessionChat(id);
-      await refresh();
-      if (activeId === id) setActive(null);
-    } catch (err) {
-      window.alert(err instanceof Error ? err.message : "删除失败");
-    }
-  }
-
-  function startRename(id: number, title: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    setEditingId(id);
-    setDraft(title);
-  }
-
-  async function commitRename(id: number) {
-    const title = draft.trim() || "新会话";
-    setEditingId(null);
-    try {
-      const s = await renameSession(id, title);
-      updateSessionTitle(id, s.title);
-    } catch {
-      window.alert("重命名失败");
-      await refresh();
-    }
-  }
 
   async function onConnectCalendar() {
     setCalendarNotice("");
@@ -166,111 +97,21 @@ export function SessionSidebar({ user, onLogout }: Props) {
     open();
   }
 
-  const needle = query.trim().toLowerCase();
-  const matched = needle
-    ? sessions.filter((session) => session.title.toLowerCase().includes(needle))
-    : sessions;
-  const grouped = needle ? null : groupSessions(sessions);
-
-  function renderSession(s: SessionSummary) {
-    return (
-      <li
-        key={s.id}
-        className={s.id === activeId ? "active" : ""}
-        onClick={() => editingId !== s.id && setActive(s.id)}
-      >
-        {editingId === s.id ? (
-          <input
-            ref={inputRef}
-            className="session-rename"
-            value={draft}
-            maxLength={40}
-            onClick={(e) => e.stopPropagation()}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => commitRename(s.id)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitRename(s.id);
-              } else if (e.key === "Escape") {
-                setEditingId(null);
-              }
-            }}
-          />
-        ) : (
-          <span
-            className="session-title"
-            title="双击重命名"
-            onDoubleClick={(e) => startRename(s.id, s.title, e)}
-          >
-            {s.title}
-            {sessionChats[s.id]?.busy || isSessionBusy(s.id) ? (
-              <span className="session-generating" title="生成中">
-                {" "}
-                ·
-              </span>
-            ) : null}
-          </span>
-        )}
-        <span className="session-row-actions">
-          <button
-            type="button"
-            className="btn-icon"
-            aria-label="重命名"
-            onClick={(e) => startRename(s.id, s.title, e)}
-          >
-            <PencilIcon />
-          </button>
-          <button
-            type="button"
-            className="btn-icon"
-            aria-label="删除"
-            onClick={(e) => onDelete(s.id, e)}
-          >
-            <TrashIcon />
-          </button>
-        </span>
-      </li>
-    );
+  function openConversation() {
+    const { sessions, activeId, setActive } = useStore.getState();
+    if (activeId != null && sessions.some((session) => session.id === activeId)) return;
+    const latest = latestSessionId(sessions);
+    if (latest != null) setActive(latest);
   }
 
   return (
     <aside className="sidebar session-sidebar">
-      <div className="sidebar-head">
-        <div className="sidebar-brand">
+      <div className="sidebar-bots">
+        <button type="button" className="sidebar-bot" onClick={openConversation}>
           <BrandMark decorative />
           <span className="brand">Omni-Butler</span>
-        </div>
-        <button type="button" className="btn-icon sidebar-new" aria-label="新建对话" onClick={onNew}>
-          <PlusIcon />
         </button>
       </div>
-      <label className="sidebar-search">
-        <SearchIcon />
-        <input
-          type="search"
-          aria-label="搜索会话"
-          placeholder="搜索会话"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <ul className="session-list">
-        {needle && matched.length === 0 ? (
-          <li className="session-search-empty">没有匹配的会话</li>
-        ) : needle ? (
-          <li className="session-group">
-            <ul className="session-group-items">{matched.map(renderSession)}</ul>
-          </li>
-        ) : (
-          grouped?.map((group) => (
-            <li key={group.label} className="session-group">
-              <div className="session-group-label">{group.label}</div>
-              <ul className="session-group-items">{group.sessions.map(renderSession)}</ul>
-            </li>
-          ))
-        )}
-      </ul>
       <div className="sidebar-foot">
         <div className="sidebar-account" ref={menuRef}>
           <button

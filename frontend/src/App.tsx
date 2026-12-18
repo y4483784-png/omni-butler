@@ -1,14 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { SessionSidebar } from "./components/SessionSidebar";
 import { ChatWindow } from "./components/ChatWindow";
 import { ArtifactsPanel } from "./components/ArtifactsPanel";
 import { KnowledgeBasePanel } from "./components/KnowledgeBasePanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { LoginPage } from "./components/LoginPage";
-import { EmptyState } from "./components/EmptyState";
 import { useStore } from "./store/useStore";
 import {
-  createSession,
   fetchMe,
   getCapabilities,
   listSessions,
@@ -17,13 +15,12 @@ import {
 } from "./api/client";
 import { abortAllChatStreams } from "./services/chatStream";
 import { createDesktopNoticeWatch } from "./services/sessionWatch";
+import { latestSessionId } from "./utils/sessionGroups";
 
 export default function App() {
-  const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, sidebarCollapsed, pendingSend, setSessions, resetWorkspace } =
+  const { activeId, artifactOpen, kbPanelOpen, memoryPanelOpen, sidebarCollapsed, setSessions, resetWorkspace } =
     useStore();
   const [user, setUser] = useState<AuthUser | null | undefined>(undefined);
-  const [creating, setCreating] = useState(false);
-  const creatingRef = useRef(false);
 
   useEffect(() => {
     getCapabilities()
@@ -75,8 +72,8 @@ export default function App() {
       .then((rows) => {
         setSessions(rows);
         const { activeId: current } = useStore.getState();
-        if (current != null && !rows.some((s) => s.id === current)) {
-          useStore.getState().setActive(null);
+        if (current == null || !rows.some((s) => s.id === current)) {
+          useStore.getState().setActive(latestSessionId(rows));
         }
       })
       .catch(() => {
@@ -84,23 +81,6 @@ export default function App() {
         useStore.getState().setActive(null);
       });
   }, [user?.id, setSessions, resetWorkspace]);
-
-  async function startFromPrompt(text: string) {
-    if (creatingRef.current || useStore.getState().pendingSend) return;
-    creatingRef.current = true;
-    setCreating(true);
-    try {
-      const session = await createSession();
-      setSessions(await listSessions());
-      useStore.getState().setActive(session.id);
-      useStore.getState().setPendingSend({ text });
-    } catch (err) {
-      window.alert(err instanceof Error ? err.message : "新建会话失败");
-    } finally {
-      creatingRef.current = false;
-      setCreating(false);
-    }
-  }
 
   if (user === undefined) {
     return <div className="auth-loading">加载中…</div>;
@@ -132,15 +112,7 @@ export default function App() {
       />
       <div className="workspace">
         <main className="main chat-workspace">
-          {activeId ? (
-            <ChatWindow sessionId={activeId} />
-          ) : (
-            <EmptyState
-              hint
-              disabled={creating || pendingSend != null}
-              onPick={(text) => void startFromPrompt(text)}
-            />
-          )}
+          <ChatWindow sessionId={activeId} />
         </main>
         <KnowledgeBasePanel />
         <MemoryPanel />

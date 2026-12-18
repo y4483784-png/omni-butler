@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { useStore } from "../store/useStore";
+import { useStore, type PendingSend } from "../store/useStore";
 import { hydrateSessionMessages, startChatStream, stopChatStream } from "../services/chatStream";
 import { watchSession } from "../services/sessionWatch";
-import type { ChatMsg, MeetingBrief } from "../api/client";
+import { createSession, listSessions, type ChatMsg, type MeetingBrief } from "../api/client";
 import { imageFromFile } from "../chatImage";
 import {
   IMAGE_READ_ERROR,
@@ -41,15 +41,27 @@ import {
 } from "./icons";
 
 const MAX_CHARS = 10000;
+const COMPOSER_MAX_HEIGHT = 180;
 
-export function ChatWindow({ sessionId }: { sessionId: number }) {
+function fitComposer(el: HTMLTextAreaElement | null) {
+  if (!el) return;
+  el.style.height = "auto";
+  const next = Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT);
+  el.style.height = `${next}px`;
+  el.style.overflowY = el.scrollHeight > COMPOSER_MAX_HEIGHT ? "auto" : "hidden";
+}
+
+export function ChatWindow({ sessionId }: { sessionId: number | null }) {
   const composerRef = useRef(createComposer());
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<ComposerImage[]>([]);
   const [imageError, setImageError] = useState("");
+  const [creating, setCreating] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const readersRef = useRef<FileReader[]>([]);
+  const creatingRef = useRef(false);
 
   function publish(next: ReturnType<typeof createComposer>) {
     composerRef.current = next;
@@ -57,7 +69,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
     setPending(next.pending);
   }
 
-  const chat = useStore((s) => s.sessionChats[sessionId]);
+  const chat = useStore((s) => (sessionId == null ? undefined : s.sessionChats[sessionId]));
   const messages = chat?.messages ?? [];
   const busy = chat?.busy ?? false;
   const hydrated = chat?.hydrated ?? false;
@@ -79,11 +91,11 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   const pendingSend = useStore((s) => s.pendingSend);
   const artifact = useStore((s) => s.artifact);
   const artifactOpen = useStore((s) => s.artifactOpen);
-  const sessionTitle = useStore((s) => s.sessions.find((item) => item.id === sessionId)?.title ?? "");
   const dayLabels = daySeparatorLabels(messages);
   const canOpenArtifact = artifactOpen || messages.some((message) => Boolean(message.artifact));
 
   useEffect(() => {
+    if (sessionId == null) return;
     hydrateSessionMessages(sessionId);
     return watchSession(sessionId);
   }, [sessionId]);
@@ -108,14 +120,22 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
   }, [messages, thinkingSteps, sessionId]);
 
   useEffect(() => {
-    if (!pendingSend || busy) return;
+    fitComposer(areaRef.current);
+  }, [input, pending.length]);
+
+  useEffect(() => {
+    if (sessionId == null || !pendingSend || busy) return;
     const text = pendingSend.text;
+    const images = pendingSend.images;
+    const localImages = pendingSend.localImages;
     useStore.getState().setPendingSend(null);
-    if (!text.trim()) return;
+    if (!text.trim() && !(images && images.length > 0)) return;
     void startChatStream(sessionId, text, {
       useKb,
       kbFocusIds,
       onTitle: updateSessionTitle,
+      images,
+      localImages,
     });
   }, [pendingSend, busy, sessionId, useKb, kbFocusIds, updateSessionTitle]);
 
@@ -123,14 +143,48 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
     URL.revokeObjectURL(url);
   }
 
+  async function openFirstSession(draft: PendingSend) {
+    if (creatingRef.current || useStore.getState().pendingSend) return false;
+    creatingRef.current = true;
+    setCreating(true);
+    try {
+      useStore.getState().setPendingSend(draft);
+      const session = await createSession();
+      useStore.getState().setSessions(await listSessions());
+      useStore.getState().setActive(session.id);
+      return true;
+    } catch (err) {
+      useStore.getState().setPendingSend(null);
+      window.alert(err instanceof Error ? err.message : "新建会话失败");
+      return false;
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  }
+
   async function send() {
-    const started = beginSend(composerRef.current, busy);
+    if (creatingRef.current) return;
+    const started = beginSend(composerRef.current, busy || creating);
     if (!started) return;
     for (const reader of readersRef.current) reader.abort();
     readersRef.current = [];
     publish(started.composer);
     releasePreviewUrls(started.releaseUrls, releaseUrl);
     setImageError("");
+    if (sessionId == null) {
+      const opened = await openFirstSession({
+        text: started.claim.text,
+        images: started.claim.images,
+        localImages: started.claim.localImages,
+      });
+      if (opened) return;
+      const rejected = rejectSend(composerRef.current, started.claim, "");
+      publish(rejected.composer);
+      releasePreviewUrls(rejected.releaseUrls, releaseUrl);
+      if (rejected.error) setImageError(rejected.error);
+      return;
+    }
     const result = await startChatStream(sessionId, started.claim.text, {
       useKb,
       kbFocusIds,
@@ -230,14 +284,14 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
           <button
             type="button"
             className="btn-icon sidebar-toggle"
-            aria-label="会话列表"
+            aria-label="侧栏"
             onClick={toggleSidebar}
           >
             <SidebarIcon />
           </button>
         </div>
         <div className="chat-toolbar-center">
-          <h1 className="chat-title">{sessionTitle}</h1>
+          <h1 className="chat-title">Omni-Butler</h1>
           {routeHint ? <span className="route-hint">{routeHint}</span> : null}
           {phaseHint ? <span className="route-hint phase-hint">{phaseHint}</span> : null}
         </div>
@@ -284,16 +338,22 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             </p>
           ))}
         <div className="msg-stream msg-list">
-        {hydrated && messages.length === 0 && !pendingSend ? (
+        {(sessionId == null || (hydrated && messages.length === 0)) && !pendingSend ? (
           <EmptyState
-            disabled={busy}
+            disabled={busy || creating}
             onPick={(text) => {
-              if (busy || useStore.getState().pendingSend) return;
+              if (busy || creating || useStore.getState().pendingSend) return;
+              if (sessionId == null) {
+                void openFirstSession({ text });
+                return;
+              }
               useStore.getState().setPendingSend({ text });
             }}
           />
         ) : null}
-        {messages.map((m, i) => (
+        {sessionId == null
+          ? null
+          : messages.map((m, i) => (
           <Fragment key={m.id ?? `local-${i}`}>
             {dayLabels[i] ? <div className="msg-day">{dayLabels[i]}</div> : null}
             <MessageRow
@@ -367,6 +427,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             <PlusIcon />
           </button>
           <textarea
+            ref={areaRef}
             value={input}
             maxLength={MAX_CHARS}
             title="Enter 发送 / Shift+Enter 换行"
@@ -380,7 +441,14 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
             }}
           />
           {busy ? (
-            <button type="button" className="send-btn is-stop" aria-label="停止" onClick={() => stopChatStream(sessionId)}>
+            <button
+              type="button"
+              className="send-btn is-stop"
+              aria-label="停止"
+              onClick={() => {
+                if (sessionId != null) stopChatStream(sessionId);
+              }}
+            >
               <StopIcon />
             </button>
           ) : (
@@ -389,7 +457,7 @@ export function ChatWindow({ sessionId }: { sessionId: number }) {
               className="send-btn"
               aria-label="发送"
               onClick={send}
-              disabled={!input.trim() && pending.length === 0}
+              disabled={creating || (!input.trim() && pending.length === 0)}
             >
               <ArrowUpIcon />
             </button>
