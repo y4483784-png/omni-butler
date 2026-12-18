@@ -1,13 +1,14 @@
 type Props = {
   decorative?: boolean;
+  size?: number;
 };
 
-export function BrandMark({ decorative = false }: Props) {
+export function BrandMark({ decorative = false, size = 28 }: Props) {
   return (
     <svg
       className="brand-mark"
-      width={28}
-      height={28}
+      width={size}
+      height={size}
       viewBox="0 0 32 32"
       aria-hidden={decorative ? true : undefined}
       role={decorative ? undefined : "img"}

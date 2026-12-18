@@ -6,6 +6,7 @@ import {
   disconnectGoogleCalendar,
   connectGoogle,
   type AuthUser,
+  type ChatMsg,
   type GoogleCalendarStatus,
 } from "../api/client";
 import { UserAdminPanel } from "./UserAdminPanel";
@@ -16,15 +17,27 @@ import { latestSessionId } from "../utils/sessionGroups";
 import { isDesktopShell } from "../desktop/bridge";
 import { DesktopSettingsPanel } from "./DesktopSettingsPanel";
 import { BrandMark } from "./BrandMark";
+import { PlugIcon, PlusIcon, SearchIcon } from "./icons";
 
 type Props = {
   user: AuthUser;
   onLogout: () => void;
 };
 
+const EMPTY_PREVIEW = "随时可以开始";
+
 function userInitial(user: AuthUser): string {
   const source = (user.name || user.username || "?").trim();
   return source.slice(0, 1).toUpperCase();
+}
+
+function botPreview(messages: ChatMsg[] | undefined): string {
+  if (!messages) return EMPTY_PREVIEW;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const text = messages[index]?.content.replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+  return EMPTY_PREVIEW;
 }
 
 export function SessionSidebar({ user, onLogout }: Props) {
@@ -37,6 +50,11 @@ export function SessionSidebar({ user, onLogout }: Props) {
   const [calendarStatus, setCalendarStatus] = useState<GoogleCalendarStatus | null>(null);
   const [calendarNotice, setCalendarNotice] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
+  const preview = useStore((state) => {
+    const id = state.activeId;
+    if (id == null) return EMPTY_PREVIEW;
+    return botPreview(state.sessionChats[id]?.messages);
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -106,26 +124,49 @@ export function SessionSidebar({ user, onLogout }: Props) {
 
   return (
     <aside className="sidebar session-sidebar">
+      <div className="sidebar-top">
+        <span className="sidebar-brand">
+          <BrandMark decorative size={24} />
+          <span>Omni-Butler</span>
+        </span>
+        <span className="sidebar-round-wrap" title="目前只有一个机器人，没有可搜索的会话">
+          <button type="button" className="sidebar-round" aria-label="搜索" disabled>
+            <SearchIcon />
+          </button>
+        </span>
+        <span className="sidebar-round-wrap" title="暂时还不能添加更多机器人">
+          <button type="button" className="sidebar-round" aria-label="添加机器人" disabled>
+            <PlusIcon />
+          </button>
+        </span>
+      </div>
       <div className="sidebar-bots">
-        <button type="button" className="sidebar-bot" onClick={openConversation}>
-          <BrandMark decorative />
-          <span className="brand">Omni-Butler</span>
-        </button>
+        <div className="sidebar-tile-wrap">
+          <button
+            type="button"
+            className="sidebar-bot"
+            aria-current="page"
+            title={preview}
+            onClick={openConversation}
+          >
+            <BrandMark decorative size={60} />
+            <span className="sidebar-bot-name">Omni-Butler</span>
+            <span className="sidebar-bot-preview">{preview}</span>
+          </button>
+        </div>
       </div>
       <div className="sidebar-foot">
         <div className="sidebar-account" ref={menuRef}>
           <button
             type="button"
             className="sidebar-account-trigger"
+            aria-label="账户"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((open) => !open)}
           >
             <span className="sidebar-avatar" aria-hidden="true">
               {userInitial(user)}
-            </span>
-            <span className="sidebar-user" title={user.username}>
-              {user.name || user.username}
             </span>
           </button>
           {menuOpen ? (
@@ -191,35 +232,34 @@ export function SessionSidebar({ user, onLogout }: Props) {
           ) : null}
         </div>
         {calendarStatus ? (
-          <>
-            <span className="sidebar-calendar">
-              {calendarStatus.connected ? (
-                <>
-                  <span className="sidebar-calendar-dot" aria-hidden="true" />
-                  <span className="sidebar-calendar-email" title={calendarStatus.account_email}>
-                    {calendarStatus.account_email}
-                  </span>
-                  <button type="button" className="sidebar-link" onClick={() => void onDisconnectCalendar()}>
-                    断开
-                  </button>
-                </>
-              ) : (
-                <button type="button" className="sidebar-link" onClick={() => void onConnectCalendar()}>
-                  连接 Google 日历
+          <span className="sidebar-calendar">
+            {calendarStatus.connected ? (
+              <>
+                <span className="sidebar-calendar-pill is-connected" title={calendarStatus.account_email}>
+                  <PlugIcon />
+                  <span className="sidebar-calendar-email">{calendarStatus.account_email}</span>
+                </span>
+                <button type="button" className="sidebar-link" onClick={() => void onDisconnectCalendar()}>
+                  断开
                 </button>
-              )}
-            </span>
-            {calendarStatus.connected &&
-            (calendarStatus.mail_access === false || calendarStatus.drive_access === false) ? (
-              <button type="button" className="sidebar-link sidebar-calendar-grant" onClick={() => void onConnectCalendar()}>
-                {calendarStatus.mail_access === false && calendarStatus.drive_access === false
-                  ? "授权读取 Gmail 和 Drive"
-                  : calendarStatus.drive_access === false
-                    ? "授权读取 Drive"
-                    : "授权读取 Gmail"}
+              </>
+            ) : (
+              <button type="button" className="sidebar-calendar-pill" onClick={() => void onConnectCalendar()}>
+                <PlugIcon />
+                <span>连接 Google 日历</span>
               </button>
-            ) : null}
-          </>
+            )}
+          </span>
+        ) : null}
+        {calendarStatus?.connected &&
+        (calendarStatus.mail_access === false || calendarStatus.drive_access === false) ? (
+          <button type="button" className="sidebar-link sidebar-calendar-grant" onClick={() => void onConnectCalendar()}>
+            {calendarStatus.mail_access === false && calendarStatus.drive_access === false
+              ? "授权读取 Gmail 和 Drive"
+              : calendarStatus.drive_access === false
+                ? "授权读取 Drive"
+                : "授权读取 Gmail"}
+          </button>
         ) : null}
         {calendarNotice ? <p className="sidebar-calendar-notice">{calendarNotice}</p> : null}
       </div>

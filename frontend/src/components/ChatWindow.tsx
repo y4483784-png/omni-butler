@@ -25,6 +25,7 @@ import { AcknowledgeCard } from "./AcknowledgeCard";
 import { ScheduleCard } from "./ScheduleCard";
 import { UpcomingEvents } from "./UpcomingEvents";
 import { MessageActions } from "./MessageActions";
+import { BrandMark } from "./BrandMark";
 import { EmptyState } from "./EmptyState";
 import { artifactButtonLabel, artifactFromPayload } from "../utils/artifact";
 import { foldThinking } from "../thinkingFold";
@@ -291,7 +292,10 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
           </button>
         </div>
         <div className="chat-toolbar-center">
-          <h1 className="chat-title">Omni-Butler</h1>
+          <h1 className="chat-title">
+            <BrandMark decorative size={24} />
+            <span>Omni-Butler</span>
+          </h1>
           {routeHint ? <span className="route-hint">{routeHint}</span> : null}
           {phaseHint ? <span className="route-hint phase-hint">{phaseHint}</span> : null}
         </div>

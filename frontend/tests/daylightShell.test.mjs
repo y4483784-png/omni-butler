@@ -66,7 +66,7 @@ test("the store reserves a single default bot id", () => {
   assert.match(store, /activeBotId:\s*DEFAULT_BOT_ID/);
 });
 
-test("the session column is 248px and the bot rail is gone", () => {
+test("the session column is 280px and the bot rail is gone", () => {
   const window = new Window({ width: 1280, height: 820 });
   const style = window.document.createElement("style");
   style.textContent = `${tokens}\n${css}`;
@@ -74,7 +74,7 @@ test("the session column is 248px and the bot rail is gone", () => {
   const sideEl = window.document.createElement("aside");
   sideEl.className = "sidebar session-sidebar";
   window.document.body.append(sideEl);
-  assert.equal(window.getComputedStyle(sideEl).width, "248px");
+  assert.equal(window.getComputedStyle(sideEl).width, "280px");
   assert.equal(window.getComputedStyle(sideEl).backgroundColor, "#F7F7F7");
   assert.equal(existsSync(new URL("../src/components/BotRail.tsx", import.meta.url)), false);
   assert.doesNotMatch(css, /\.bot-rail/);
@@ -111,10 +111,18 @@ test("chat keeps the composer contract and gates the knowledge base", () => {
   assert.match(chat, /pendingSend/);
 });
 
-test("the sidebar is one Omni-Butler bot row with the footer menu", () => {
+test("the sidebar is one Omni-Butler bot tile with disabled search and add", () => {
   assert.match(sidebar, /Omni-Butler/);
   assert.match(sidebar, /BrandMark/);
   assert.match(sidebar, /sidebar-bot/);
+  assert.match(sidebar, /sidebar-bot-preview/);
+  assert.match(sidebar, /SearchIcon/);
+  assert.match(sidebar, /PlusIcon/);
+  assert.match(sidebar, /PlugIcon/);
+  assert.match(sidebar, /aria-label="搜索"/);
+  assert.match(sidebar, /aria-label="添加机器人"/);
+  assert.match(sidebar, /暂时还不能添加更多机器人/);
+  assert.match(sidebar, /连接 Google 日历/);
   assert.match(sidebar, /桌面设置/);
   assert.match(sidebar, /设备/);
   assert.match(sidebar, /用户/);
@@ -127,6 +135,7 @@ test("the sidebar is one Omni-Butler bot row with the footer menu", () => {
   assert.doesNotMatch(sidebar, /删除/);
   assert.doesNotMatch(sidebar, /deleteSession/);
   assert.doesNotMatch(sidebar, /renameSession/);
+  assert.doesNotMatch(sidebar, /GearIcon/);
   assert.match(chat, /aria-label="侧栏"/);
   assert.doesNotMatch(chat, /aria-label="会话列表"/);
 });
@@ -136,7 +145,9 @@ test("login selects the latest session and always mounts ChatWindow", () => {
   assert.match(app, /<ChatWindow sessionId=\{activeId\} \/>/);
   assert.doesNotMatch(app, /<EmptyState/);
   assert.match(chat, /sessionId: number \| null/);
-  assert.match(chat, /<h1 className="chat-title">Omni-Butler<\/h1>/);
+  assert.match(chat, /className="chat-title"/);
+  assert.match(chat, /<BrandMark decorative size=\{24\} \/>/);
+  assert.match(chat, /<span>Omni-Butler<\/span>/);
   assert.doesNotMatch(chat, /sessionTitle/);
   assert.doesNotMatch(empty, /也可以从左侧打开已有会话/);
   assert.doesNotMatch(empty, /hint/);
@@ -162,7 +173,7 @@ test("the web client does not enroll a device", () => {
 });
 
 test("daylight tokens and shell rules replace the blue glass theme", () => {
-  for (const color of ["#FCFCFC", "#EEEEEE", "#070707", "#4462F6", "#5E5E5E", "#6E6E6E"]) {
+  for (const color of ["#FCFCFC", "#EEEEEE", "#070707", "#4D6BFE", "#5E5E5E", "#6E6E6E"]) {
     assert.ok(tokens.includes(color), color);
   }
   assert.doesNotMatch(css, /\.bot-rail\s*\{[^}]*width:\s*56px/);
@@ -174,6 +185,10 @@ test("daylight tokens and shell rules replace the blue glass theme", () => {
   assert.doesNotMatch(css, /#185fa5/i);
   assert.match(css, /\.row\.user \.bubble\s*\{[^}]*background:\s*var\(--ob-bg-user\)/);
   assert.match(css, /\.row\.assistant \.bubble\s*\{[^}]*background:\s*var\(--ob-bg-bubble\)/);
+  assert.match(css, /\.row\.user \.bubble\s*\{[^}]*padding:\s*7px 12px/);
+  assert.match(css, /\.chat-title\s*\{[^}]*border-radius:\s*999px/);
+  assert.match(css, /\.sidebar-calendar-pill\s*\{[^}]*border-radius:\s*999px/);
+  assert.match(css, /\.send-btn\s*\{[^}]*border-radius:\s*50%/);
   const narrow = css.match(/@media \(max-width: 979px\) \{([\s\S]*?)\n\}/);
   assert.ok(narrow);
   assert.match(narrow[1], /display:\s*none/);

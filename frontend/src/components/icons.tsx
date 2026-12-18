@@ -1,6 +1,6 @@
 /**
- * Modified derivative of https://github.com/Fei-Craft/DS-Bot
- * ds-bot/src/client/icons.js at commit 9f5c1ee38f2e6da145afeed8e3559384089d22b6.
+ * Modified derivative of https://github.com/Fei2411/DS-Bot
+ * ds-bot/src/client/icons.js at commit 71d344bf193f3f18185f25de3d8e5c483046910a.
  * Copyright 2026 Fei2411 and the DS Bot contributors
  * Licensed under the Apache License, Version 2.0.
  */
@@ -199,6 +199,10 @@ export function FileIcon() {
 
 export function CodeIcon() {
   return <LineIcon paths={["M7 6.5L3.5 10 7 13.5", "M13 6.5L16.5 10 13 13.5", "M11.2 4.5l-2.4 11"]} />;
+}
+
+export function PlugIcon() {
+  return <LineIcon paths={["M7 3v4M13 3v4", "M5 7h10v2.5a5 5 0 0 1-10 0z", "M10 14.5V17"]} />;
 }
 
 export function CalendarIcon() {

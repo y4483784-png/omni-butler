@@ -19,9 +19,9 @@
   --ob-line: rgba(20, 20, 20, 0.08);
   --ob-line-2: rgba(20, 20, 20, 0.15);
 
-  --ob-accent: #4462F6;
-  --ob-accent-hover: #3B59EC;
-  --ob-accent-soft: rgba(68, 98, 246, 0.10);
+  --ob-accent: #4D6BFE;
+  --ob-accent-hover: #3F5CE6;
+  --ob-accent-soft: rgba(77, 107, 254, 0.10);
 
   --ob-success: #0B7A4B;
   --ob-success-bg: #EFFAF5;
@@ -59,8 +59,8 @@
   --ob-r-input: 8px;
   --ob-r-row: 10px;
   --ob-r-card: 12px;
-  --ob-r-bubble: 12px;
-  --ob-r-bubble-joined: 4px;
+  --ob-r-bubble: 18px;
+  --ob-r-bubble-joined: 6px;
   --ob-r-modal: 16px;
   --ob-r-composer-multi: 18px;
   --ob-r-composer-single: 22px;
