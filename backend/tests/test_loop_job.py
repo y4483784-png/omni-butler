@@ -1059,6 +1059,52 @@ def test_steer_is_read_on_the_next_model_boundary():
         db.close()
 
 
+def test_steer_stays_before_later_tool_steps():
+    from app.core.db import begin_immediate
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id, session_id = _pair()
+    seen: list[list] = []
+
+    def executor(messages, _tools):
+        seen.append(messages)
+        if len(seen) == 1:
+            db = SessionLocal()
+            try:
+                set_rls_context(db, user_id)
+                begin_immediate(db)
+                enqueue_steer(db, user_id=user_id, session_id=session_id, text="改成只要结论")
+                ring(db, session_id)
+                db.commit()
+            finally:
+                db.close()
+            return _turn(ToolCallSpec("call-a", "kb", "{}"))
+        if len(seen) == 2:
+            return _turn(ToolCallSpec("call-b", "kb", "{}"))
+        return _turn(content="done", finish="stop")
+
+    def fake_invoke(_name, _ctx, _args):
+        return ToolResult(direct_answer="saw kb")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    assert len(seen) >= 3
+    third = seen[2]
+    steer_at = next(
+        index
+        for index, item in enumerate(third)
+        if item.get("role") == "user" and item.get("content") == "改成只要结论"
+    )
+    later_tool = next(
+        index
+        for index, item in enumerate(third)
+        if item.get("role") == "tool" and index > steer_at
+    )
+    assert later_tool > steer_at
+
+
 def test_only_the_newest_open_job_reads_the_steer():
     from app.core.db import begin_immediate
     from app.services.session_doorbell import ring

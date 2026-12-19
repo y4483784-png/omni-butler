@@ -60,6 +60,7 @@ def upgrade() -> None:
             sa.Column("status", sa.String(), nullable=False),
             sa.Column("receipt", sa.String(), nullable=False, server_default=""),
             sa.Column("enqueued_seq", sa.Integer(), nullable=False),
+            sa.Column("after_seq", sa.Integer(), nullable=False, server_default="0"),
             sa.Column("created_at", sa.DateTime(), nullable=False),
             sa.Column("updated_at", sa.DateTime(), nullable=False),
             sa.CheckConstraint(_KIND_SQL, name="ck_session_inbox_kind"),

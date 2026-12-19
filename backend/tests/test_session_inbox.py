@@ -53,6 +53,7 @@ def _row(kind: str, seq: int, text: str = "") -> InboxRow:
         status="pending",
         receipt="queued",
         enqueued_seq=seq,
+        after_seq=0,
     )
 
 

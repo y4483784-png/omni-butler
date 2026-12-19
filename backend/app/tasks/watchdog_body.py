@@ -104,8 +104,9 @@ def run_sweep() -> None:
             ringing = set(list_ringing(db))
             ringing.update(list_suspended(db))
             db.rollback()
+            open_ids = {int(task_run_id) for task_run_id in ids}
             for session_id in sorted(ringing):
-                dispatch_session_jobs(db, int(session_id))
+                dispatch_session_jobs(db, int(session_id), open_ids=open_ids)
         except Exception:
             logger.exception("watchdog doorbell recovery failed")
             db.rollback()

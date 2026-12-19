@@ -507,7 +507,14 @@ def ring_session(db: Session, session_id: int) -> None:
     ring(db, int(session_id))
 
 
-def dispatch_session_jobs(db: Session, session_id: int) -> int:
+def dispatch_session_jobs(
+    db: Session,
+    session_id: int,
+    *,
+    open_ids: set[int] | None = None,
+) -> int:
+    from app.services.session_doorbell import abandon
+
     rows = (
         db.query(TaskRun)
         .filter(
@@ -518,8 +525,15 @@ def dispatch_session_jobs(db: Session, session_id: int) -> int:
         .order_by(TaskRun.generation.asc())
         .all()
     )
+    if not rows:
+        begin_immediate(db)
+        abandon(db, int(session_id))
+        db.commit()
+        return 0
     started = 0
     for row in rows:
+        if open_ids is not None and int(row.id) not in open_ids:
+            continue
         started += dispatch_task(db, int(row.id))
     return started
 

@@ -353,6 +353,7 @@ def _drive_held(db, job: TaskRun, hold, pulse: "_HoldPulse") -> None:
                 produced, message_id = _g("_request")(db, job, hold, pulse)
                 if produced is None:
                     return
+                _consume_inbox(db, job)
                 if is_stopped():
                     from app.agents.repetition_guard import REPETITION_LOOP_INTERRUPTED
 
@@ -375,6 +376,7 @@ def _drive_held(db, job: TaskRun, hold, pulse: "_HoldPulse") -> None:
             produced, message_id = _g("_request")(db, job, hold, pulse)
             if produced is None:
                 return
+            _consume_inbox(db, job)
             if is_stopped():
                 from app.agents.repetition_guard import REPETITION_LOOP_INTERRUPTED
 
@@ -411,34 +413,50 @@ def _drive_held(db, job: TaskRun, hold, pulse: "_HoldPulse") -> None:
 
 def _inbox_keeps_going(db, job: TaskRun) -> bool:
     from app.services.loop_round import Phase
-    from app.services.session_inbox import REACH_INPUT, has_pending, is_consumer, pending_rows, plan
+    from app.services.session_inbox import (
+        REACH_INPUT,
+        has_open_delivery,
+        is_consumer,
+        pending_rows,
+        plan,
+    )
 
     if not is_consumer(db, job):
         return False
     step = _latest_step(db, job.id)
     reach = REACH_INPUT if step is not None and step.phase == Phase.FINAL_ANSWER.value else "steer"
     if step is None or (step is not None and step.phase != Phase.FINAL_ANSWER.value):
-        return has_pending(db, int(job.session_id), kind="steer")
+        return has_open_delivery(db, int(job.session_id), kind="steer")
+    if has_open_delivery(db, int(job.session_id), kind="steer"):
+        return True
     return plan(pending_rows(db, int(job.session_id)), reach).tag == "Promote"
 
 
 def _promote_inbox(db, job: TaskRun) -> None:
     from app.services.loop_round import Phase
-    from app.services.session_inbox import REACH_INPUT, REACH_STEER, consume, is_consumer, promote
+    from app.services.session_inbox import REACH_INPUT, REACH_STEER, is_consumer, promote
 
     if not is_consumer(db, job):
-        db.commit()
         return
     step = _latest_step(db, job.id)
     reach = REACH_INPUT if step is not None and step.phase == Phase.FINAL_ANSWER.value else REACH_STEER
-    promoted = promote(
+    promote(
         db,
         user_id=int(job.user_id),
         session_id=int(job.session_id),
         reach=reach,
         job=job,
     )
-    consume(db, tuple(item.id for item in promoted))
+    db.commit()
+
+
+def _consume_inbox(db, job: TaskRun) -> None:
+    from app.services.session_inbox import consume_promoted, is_consumer
+
+    db.refresh(job)
+    if not is_consumer(db, job):
+        return
+    consume_promoted(db, int(job.session_id))
     db.commit()
 
 
@@ -459,7 +477,8 @@ def _after_drain(db, *, user_id: int, session_id: int, task_id: int) -> None:
     from app.services.session_inbox import has_pending, max_open_job
 
     job = db.get(TaskRun, int(task_id))
-    db.refresh(job)
+    if job is not None:
+        db.refresh(job)
     top = max_open_job(db, user_id=int(user_id), session_id=int(session_id))
     if (
         job is not None
@@ -622,47 +641,52 @@ def _transcript(db, job: TaskRun, blocks) -> list[dict]:
         .order_by(TaskStep.seq.asc())
         .all()
     )
-    for step in steps:
-        if step.phase != Phase.RESULTS_READY.value:
-            continue
-        calls = (
-            db.query(ToolCall)
-            .filter(ToolCall.task_step_id == step.id)
-            .order_by(ToolCall.position.asc())
-            .all()
-        )
-        from app.core.llm import assistant_tool_message
+    from app.services.session_inbox import delivered_rows, is_consumer
 
-        messages.append(
-            assistant_tool_message(
-                content=step.content or "",
-                reasoning=stored_reasoning(step),
-                calls=[
-                    {
-                        "id": call.tool_call_id,
-                        "type": "function",
-                        "function": {"name": model_tool_name(call.name), "arguments": call.arguments or "{}"},
-                    }
-                    for call in calls
-                ],
-            )
-        )
-        for call in calls:
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.tool_call_id,
-                    "content": call.result or "",
-                }
-            )
-    from app.services.session_inbox import consumed_texts, is_consumer
-
-    if is_consumer(db, job):
-        for text in consumed_texts(db, int(job.session_id)):
+    by_seq: dict[int, list[str]] = {}
+    consumer = is_consumer(db, job)
+    if consumer:
+        for item in delivered_rows(db, int(job.session_id)):
+            by_seq.setdefault(int(item.after_seq), []).append(item.text)
+        for text in by_seq.get(0, []):
             messages.append({"role": "user", "content": text})
-        last = steps[-1] if steps else None
-        if last is not None and last.phase == Phase.FINAL_ANSWER.value and (last.content or ""):
-            messages.append({"role": "assistant", "content": last.content})
+    for step in steps:
+        if step.phase == Phase.RESULTS_READY.value:
+            calls = (
+                db.query(ToolCall)
+                .filter(ToolCall.task_step_id == step.id)
+                .order_by(ToolCall.position.asc())
+                .all()
+            )
+            from app.core.llm import assistant_tool_message
+
+            messages.append(
+                assistant_tool_message(
+                    content=step.content or "",
+                    reasoning=stored_reasoning(step),
+                    calls=[
+                        {
+                            "id": call.tool_call_id,
+                            "type": "function",
+                            "function": {"name": model_tool_name(call.name), "arguments": call.arguments or "{}"},
+                        }
+                        for call in calls
+                    ],
+                )
+            )
+            for call in calls:
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.tool_call_id,
+                        "content": call.result or "",
+                    }
+                )
+        elif consumer and step.phase == Phase.FINAL_ANSWER.value and (step.content or ""):
+            messages.append({"role": "assistant", "content": step.content})
+        if consumer:
+            for text in by_seq.get(int(step.seq), []):
+                messages.append({"role": "user", "content": text})
     return messages
 
 
