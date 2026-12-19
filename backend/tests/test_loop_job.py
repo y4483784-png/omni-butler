@@ -1012,3 +1012,116 @@ def test_a_tool_call_after_the_budget_is_rejected_and_the_job_still_ends():
         ("call-16", "rejected", "本轮步数已用尽，未执行新的工具调用。"),
     ]
     assert "步数已用尽，先停在这里。" in "".join(_notes(session_id))
+
+
+def test_steer_is_read_on_the_next_model_boundary():
+    from app.core.db import begin_immediate
+    from app.models.models import SessionInbox
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id, session_id = _pair()
+    seen: list[list] = []
+
+    def executor(messages, _tools):
+        seen.append(messages)
+        if len(seen) == 1:
+            db = SessionLocal()
+            try:
+                set_rls_context(db, user_id)
+                begin_immediate(db)
+                enqueue_steer(db, user_id=user_id, session_id=session_id, text="改成只要结论")
+                ring(db, session_id)
+                db.commit()
+            finally:
+                db.close()
+            return _turn(ToolCallSpec("call-a", "kb", "{}"))
+        return _turn(content="done", finish="stop")
+
+    def fake_invoke(_name, _ctx, _args):
+        return ToolResult(direct_answer="saw kb")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    job = _job(session_id)
+    assert job.goal == "alpha"
+    assert job.status == "completed"
+    assert any(
+        item.get("role") == "user" and item.get("content") == "改成只要结论" for item in seen[-1]
+    )
+    db = SessionLocal()
+    try:
+        rows = db.query(SessionInbox).filter(SessionInbox.session_id == session_id).all()
+        assert [row.status for row in rows] == ["consumed"]
+        assert [row.kind for row in rows] == ["steer"]
+    finally:
+        db.close()
+
+
+def test_only_the_newest_open_job_reads_the_steer():
+    from app.core.db import begin_immediate
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer, is_consumer, promote_one
+
+    user_id, session_id = _pair()
+    _deliver(user_id, session_id, "first")
+    first = _job(session_id)
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        from app.services.resume import enqueue_job
+
+        enqueue_job(db, user_id=user_id, session_id=session_id, goal="second", dispatch=False)
+        begin_immediate(db)
+        row = enqueue_steer(db, user_id=user_id, session_id=session_id, text="steer-new")
+        ring(db, session_id)
+        db.commit()
+        jobs = (
+            db.query(TaskRun)
+            .filter(TaskRun.session_id == session_id, TaskRun.kind == "job")
+            .order_by(TaskRun.generation.asc())
+            .all()
+        )
+        older, newer = jobs
+        assert is_consumer(db, newer) is True
+        assert is_consumer(db, older) is False
+        assert promote_one(db, row.id) == 1
+        assert promote_one(db, row.id) == 0
+        db.commit()
+    finally:
+        db.close()
+    assert first.goal == "first"
+
+
+def test_stop_withdraws_unconsumed_steers(plain_client: TestClient):
+    from app.core.db import begin_immediate
+    from app.models.models import SessionInbox
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        from app.services.resume import enqueue_job
+
+        enqueue_job(db, user_id=user_id, session_id=session_id, goal="keep-going", dispatch=False)
+        begin_immediate(db)
+        enqueue_steer(db, user_id=user_id, session_id=session_id, text="please stop later")
+        ring(db, session_id)
+        db.commit()
+    finally:
+        db.close()
+    response = plain_client.post("/api/chat/stop", json={"session_id": session_id})
+    assert response.status_code == 200, response.text
+    job = _job(session_id)
+    assert job.status == "stopped"
+    db = SessionLocal()
+    try:
+        row = db.query(SessionInbox).filter(SessionInbox.session_id == session_id).one()
+        assert row.status == "cancelled"
+        assert row.receipt == "withdrawn"
+    finally:
+        db.close()

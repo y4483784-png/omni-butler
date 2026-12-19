@@ -79,7 +79,18 @@ def test_supplement_during_a_running_read_does_not_start_another():
         _deliver(user_id, session_id, "alpha")
     assert invokes == ["kb"]
     job = _job(session_id)
-    assert "plus more" in (job.goal or "")
+    from app.models.models import SessionInbox
+
+    db = SessionLocal()
+    try:
+        texts = [
+            row.text
+            for row in db.query(SessionInbox).filter(SessionInbox.session_id == session_id).all()
+        ]
+    finally:
+        db.close()
+    assert any("plus more" in text for text in texts)
+    assert job.goal == "alpha"
     assert _calls(job.id)[0].result == "answer-1"
 
 
