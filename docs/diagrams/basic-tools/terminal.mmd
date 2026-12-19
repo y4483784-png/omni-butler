@@ -1,0 +1,58 @@
+---
+title: "terminal 每次确认"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 确认
+    lg2: 执行
+    lg3: 结果
+    lg4: 旁边
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: 模型要跑命令
+  s1: 确认卡
+  s2: 没有桌面
+  s3: 这台电脑已武装
+  s4: 底线命令仍拒绝
+  s5: 崩溃不重做
+  s6: 后台命令 日志已开
+  s7: 前台命令正在跑
+  s8: 交互终端还活着
+  s9: 模型看到结果
+  s10: 工人崩溃 交互终端停
+  s11: 工人崩溃 命令还在写
+  s12: 再点不再跑
+  [*] --> s0
+  s0 --> s2: 没有登记的桌面
+  s0 --> s1: 每次都问人 含后台命令
+  s1 --> s3: 人确认 工人执行
+  s3 --> s5: 还没跑就崩溃 不重做
+  s3 --> s6: 后台命令先打开日志
+  s3 --> s4: 危险底线命令仍拒绝
+  s3 --> s7: 跑前台命令 只检查工作目录
+  s3 --> s8: 打开交互终端
+  s6 --> s9: 启动结果回到模型
+  s6 --> s11: 工人崩溃后命令继续写
+  s7 --> s9: 结果回到模型
+  s7 --> s5: 前台崩溃 不重做
+  s8 --> s9: 结果回到模型
+  s8 --> s10: 工人崩溃 交互终端一起停
+  s9 --> s12: 再点一次不再跑
+  class s0 blue
+  class s1 purple
+  class s2 orange
+  class s3 yellow
+  class s4 orange
+  class s5 orange
+  class s6 yellow
+  class s7 yellow
+  class s8 yellow
+  class s9 tan
+  class s10 orange
+  class s11 tan
+  class s12 orange

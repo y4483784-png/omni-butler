@@ -1,0 +1,52 @@
+---
+title: "read_file 不询问"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 领活
+    lg2: 执行
+    lg3: 结果
+    lg4: 旁边
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: 模型要读文件
+  s1: 没有桌面
+  s2: 不询问 等工人
+  s3: 只读被取消
+  s4: 工人开始读
+  s5: 路径在范围外
+  s6: 正在读文件
+  s7: 敏感文件仍拒绝
+  s8: 模型看到文件
+  s9: 再读一次
+  s10: 结果丢失
+  s11: 再读后看到文件
+  [*] --> s0
+  s0 --> s1: 没有登记的桌面
+  s0 --> s2: 不打开确认卡
+  s2 --> s3: 新消息取消
+  s2 --> s4: 常驻工人领走
+  s4 --> s6: 空白名单或范围内都放行
+  s4 --> s7: 凭据和敏感文件仍拒绝
+  s4 --> s5: 白名单挡下范围外路径
+  s6 --> s8: 脱敏后交给模型
+  s6 --> s9: 读到一半崩溃
+  s9 --> s10: 再崩溃 结果丢失
+  s9 --> s11: 再读一次后看到文件
+  class s0 blue
+  class s1 orange
+  class s2 teal
+  class s3 orange
+  class s4 yellow
+  class s5 orange
+  class s6 yellow
+  class s7 orange
+  class s8 tan
+  class s9 orange
+  class s10 orange
+  class s11 tan

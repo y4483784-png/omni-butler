@@ -1,0 +1,47 @@
+---
+title: "write_file 每次确认"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 确认
+    lg2: 执行
+    lg3: 结果
+    lg4: 旁边
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: 模型要写文件
+  s1: 确认卡
+  s2: 没有桌面
+  s3: 这台电脑已武装
+  s4: 崩溃不重做
+  s5: 路径在范围外
+  s6: 受保护文件不写
+  s7: 正在写入
+  s8: 模型看到结果
+  s9: 再点不再写
+  [*] --> s0
+  s0 --> s2: 没有登记的桌面
+  s0 --> s1: 先问人 卡上没有设备号
+  s1 --> s3: 人确认 工人用自己的登记
+  s3 --> s4: 还没写完就崩溃 不重做
+  s3 --> s7: 空白名单或范围内 只写一次
+  s3 --> s6: 受保护文件仍拒绝
+  s3 --> s5: 白名单挡下范围外路径
+  s7 --> s8: 真实结果回到模型
+  s7 --> s4: 写到一半崩溃 不重做
+  s8 --> s9: 再点一次不再写
+  class s0 blue
+  class s1 purple
+  class s2 orange
+  class s3 yellow
+  class s4 orange
+  class s5 orange
+  class s6 orange
+  class s7 yellow
+  class s8 tan
+  class s9 orange

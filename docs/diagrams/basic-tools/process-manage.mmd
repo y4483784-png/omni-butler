@@ -1,0 +1,71 @@
+---
+title: "process_manage 按动作确认"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 领活
+    lg2: 确认
+    lg3: 执行
+    lg4: 结果
+    lg5: 旁边
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 purple
+  class lg3 yellow
+  class lg4 tan
+  class lg5 orange
+  s0: 模型调用
+  s1: 改动 先确认
+  s2: 没有桌面
+  s3: 查看 不询问
+  s4: 交接被拒
+  s5: 工人领走查看
+  s6: 人已确认
+  s7: 改动不重做
+  s8: 进程号已复用
+  s9: 正在查看
+  s10: 正在改动
+  s11: 没有活终端
+  s12: 模型看到结果
+  s13: 查看再做一次
+  s14: 查看结果丢失
+  s15: 再查后看到结果
+  s16: 再点不再改
+  [*] --> s0
+  s0 --> s4: 交接被拒 不开确认卡
+  s0 --> s2: 没有登记的桌面
+  s0 --> s1: 输入或结束进程要先问人
+  s0 --> s3: 查看 轮询 日志 等待都不问
+  s1 --> s6: 人确认 工人用自己的登记
+  s3 --> s5: 常驻工人领走
+  s5 --> s9: 开始查看
+  s6 --> s7: 还没改就崩溃 不重做
+  s6 --> s8: 进程号已复用 不发信号
+  s6 --> s10: 输入或结束进程
+  s6 --> s11: 不接受输入
+  s9 --> s12: 结果回到模型
+  s9 --> s13: 查到一半崩溃
+  s10 --> s12: 结果回到模型
+  s10 --> s7: 改到一半崩溃 不重做
+  s12 --> s16: 再点一次不再改
+  s13 --> s14: 再崩溃 结果丢失
+  s13 --> s15: 再查一次后看到结果
+  class s0 blue
+  class s1 purple
+  class s2 orange
+  class s3 teal
+  class s4 orange
+  class s5 teal
+  class s6 purple
+  class s7 orange
+  class s8 orange
+  class s9 yellow
+  class s10 yellow
+  class s11 orange
+  class s12 tan
+  class s13 orange
+  class s14 orange
+  class s15 tan
+  class s16 orange
