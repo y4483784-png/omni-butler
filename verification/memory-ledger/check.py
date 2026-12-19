@@ -49,13 +49,10 @@ def between(text: str, start: str, end: str) -> str:
 
 
 def anchors() -> None:
-    chat = read("backend/app/api/chat.py")
-    gate_at = chat.find("if persisted and not is_stopped():")
-    remember_at = chat.rfind("_remember_turn_isolated")
+    job = read("backend/app/tasks/job_body.py")
+    gate_at = job.find('if str(job.status) == "completed":')
+    remember_at = job.rfind("_remember_turn_isolated")
     require(gate_at != -1 and remember_at != -1 and gate_at < remember_at, "memory runs before the stop gate")
-    gate = chat[gate_at:remember_at]
-    completed_at = gate.find('if finished.status == "completed":')
-    require(completed_at != -1, "a generation that is not completed can still be remembered")
 
     memory = read("backend/app/services/memory.py")
     decide = between(memory, "def decide_apply(", "def extract_for_ledger(")

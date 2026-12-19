@@ -100,9 +100,10 @@ def test_read_and_search_are_picked_up_without_a_card(plain_client: TestClient, 
     assert _call(read_id) == ("result", result)
     assert _cards(session_id) == 0
 
+    search_session = _session(user_id)
     search_id, search_generation = _open_running(
         user_id,
-        session_id,
+        search_session,
         "search_files",
         {"pattern": "alpha", "path": str(folder)},
     )
@@ -118,7 +119,7 @@ def test_read_and_search_are_picked_up_without_a_card(plain_client: TestClient, 
     found = execute_claimed(body, directory=tmp_path / "state", transport=_Transport(plain_client, token))
     assert "notes.txt" in found
     assert _call(search_id)[1] == found
-    assert _cards(session_id) == 0
+    assert _cards(search_session) == 0
 
 
 def test_zero_registrations_refuse_the_read():

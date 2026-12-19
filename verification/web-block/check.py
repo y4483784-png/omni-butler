@@ -83,7 +83,7 @@ def anchors() -> None:
     request = between(chat, "class ChatRequest(BaseModel):", "\n\n")
     require("desktop" not in request, "ChatRequest stores a desktop field")
     require("confirm_token" not in request, "ChatRequest stores a confirm token")
-    require("surface_for_login()" in chat, "chat does not mint the surface from the login")
+    require("surface_for_login()" in read("backend/app/tasks/job_body.py"), "the session loop does not mint the surface from the login")
 
     workflow = read("backend/app/agents/workflow.py")
     require("coerce_surface(surface)" in workflow, "the workflow does not coerce the carried surface")

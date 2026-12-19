@@ -225,8 +225,10 @@ async function runStreamLoop(
         patchSession(sessionId, patch);
       },
       onStatus: (phase) => {
-        if (phase === "planning") {
+        if (phase === "planning" || phase === "running") {
           patchSession(sessionId, { phaseHint: "正在规划…" });
+        } else if (phase === "waiting_person" || phase === "waiting_resource") {
+          patchSession(sessionId, { phaseHint: "" });
         }
       },
       onTtft: (ms, path) => {
@@ -381,67 +383,11 @@ export async function stopSessionJobs(sessionId: number): Promise<void> {
   await stopChatJobs(sessionId);
 }
 
-async function runSteerLoop(
-  sessionId: number,
-  message: string,
-  options: StartChatOptions,
-): Promise<ChatStreamResult> {
-  const prev = useStore.getState().sessionChats[sessionId]?.messages ?? [];
-  patchSession(sessionId, {
-    messages: [...prev, { role: "user", content: message, localImages: options.localImages }],
-    hydrated: true,
-  });
-  const ac = new AbortController();
-  try {
-    for await (const _delta of streamChat(sessionId, message, {
-      signal: ac.signal,
-      useKb: options.useKb,
-      documentIds: options.kbFocusIds.length ? options.kbFocusIds : undefined,
-      images: options.images,
-      onTitle: (title) => options.onTitle?.(sessionId, title),
-      onAck: (_path, keepTaskRunId) => {
-        const state = useStore.getState().sessionChats[sessionId];
-        patchSession(sessionId, {
-          messages: voidOpenDrafts(state?.messages ?? [], state?.jobs ?? [], keepTaskRunId),
-        });
-      },
-    })) {
-      if (ac.signal.aborted) break;
-    }
-  } catch (e) {
-    const rejectedDetail = draftRejectionDetail(e);
-    if (rejectedDetail !== null) {
-      const current = useStore.getState().sessionChats[sessionId]?.messages ?? [];
-      const last = current.at(-1);
-      if (last?.role === "user" && last.id == null && last.content === message) {
-        patchSession(sessionId, { messages: current.slice(0, -1) });
-      }
-      return { accepted: false, detail: rejectedDetail };
-    }
-    if (!isAbortError(e)) {
-      return { accepted: false, detail: e instanceof Error ? e.message : "生成失败" };
-    }
-  }
-  return { accepted: true };
-}
-
 export async function startChatStream(
   sessionId: number,
   message: string,
   options: StartChatOptions
 ): Promise<ChatStreamResult> {
-  const state = useStore.getState();
-  const chat = state.sessionChats[sessionId];
-  const openJobs = (chat?.jobs ?? []).some(
-    (job) =>
-      job.kind === "job" &&
-      (job.status === "running" || job.status === "waiting_person" || job.status === "waiting_resource"),
-  );
-  if (chat?.busy || openJobs) {
-    useStore.getState().touchSession(sessionId);
-    return runSteerLoop(sessionId, message, options);
-  }
-
   appendAssistantPlaceholder(sessionId, message, options.localImages);
   useStore.getState().touchSession(sessionId);
   return runStreamLoop(sessionId, message, options);

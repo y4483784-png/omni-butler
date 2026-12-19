@@ -65,16 +65,16 @@ def anchors() -> None:
     )
 
     chat = read("backend/app/api/chat.py")
-    sync = chat[chat.find("def _run_workflow_sync(") : chat.find("async def _run_workflow_with_heartbeat(")]
-    assign_at = sync.find("assign_turn(")
-    run_at = sync.find("run_agent_workflow(")
-    require(assign_at != -1 and run_at != -1 and assign_at < run_at, "the worker runs the graph before assign_turn")
-    returned = chat.find("wf = await wf_task")
-    claim_at = chat.find("publish_schedule_claim(")
-    require(
-        returned != -1 and claim_at != -1 and returned < claim_at,
-        "a schedule claim is published before the work graph returns",
-    )
+    require("run_agent_workflow" not in chat, "chat still runs the foreground workflow")
+    require("enqueue_steer(" in chat, "chat no longer writes a steer inbox row")
+    job = read("backend/app/tasks/job_body.py")
+    invoke_at = job.find("def _invoke(")
+    gateway_at = job.find("gateway.invoke", invoke_at)
+    require(invoke_at != -1, "job_body no longer invokes tools")
+    cards = read("backend/app/services/loop_round.py")
+    require("def open_cards(" in cards, "open_cards is missing")
+    require("bind_claim(" in cards, "open_cards no longer binds a confirm claim")
+    del gateway_at
 
 
 def write_cfg(

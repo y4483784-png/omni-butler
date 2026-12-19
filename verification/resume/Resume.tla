@@ -320,7 +320,8 @@ TypeOK ==
     /\ lost \in BOOLEAN
 
 DisconnectDoesNotStopJob ==
-    \A j \in Jobs: status[j] = "stop" => cancel[j]
+    /\ disconnected => (\A j \in Jobs: cancel[j] \/ status[j] = "run")
+    /\ \A j \in Jobs: status[j] = "stop" => cancel[j]
 
 ReservationThenAdopt ==
     \A j \in Jobs: hold[j] => epoch[j] > 0 /\ publishedMsg[j] = 0

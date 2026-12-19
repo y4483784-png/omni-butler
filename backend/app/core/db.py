@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import logging
 import random
 import re
 import time
@@ -17,6 +18,7 @@ _IS_SQLITE = settings.database_url.startswith("sqlite")
 _MIGRATE_URL = (settings.database_migrate_url or "").strip() or settings.database_url
 _ROLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOCK_BACKOFF_S = (0.020, 0.050, 0.120)
+logger = logging.getLogger(__name__)
 
 
 def _sqlite_is_memory(url) -> bool:
@@ -236,6 +238,51 @@ def _sqlite_add_column_if_missing(table: str, column: str, coltype: str) -> None
         if column not in names:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}"))
             conn.commit()
+
+
+def _close_extra_open_loops() -> None:
+    """Keep the newest open job per session so the unique index can be created."""
+    target = engine if _IS_SQLITE else ddl_engine
+    try:
+        with target.connect() as conn:
+            extras = conn.execute(
+                text(
+                    "SELECT id FROM task_runs AS newer "
+                    "WHERE kind = 'job' "
+                    "AND status IN ('running', 'waiting_person', 'waiting_resource') "
+                    "AND generation < ("
+                    "SELECT MAX(older.generation) FROM task_runs AS older "
+                    "WHERE older.session_id = newer.session_id "
+                    "AND older.kind = 'job' "
+                    "AND older.status IN ('running', 'waiting_person', 'waiting_resource')"
+                    ")"
+                )
+            ).fetchall()
+            for (row_id,) in extras:
+                conn.execute(
+                    text("UPDATE task_runs SET status = 'stopped' WHERE id = :id"),
+                    {"id": int(row_id)},
+                )
+            conn.commit()
+    except Exception:
+        logger.exception("legacy open loops were not closed")
+
+
+def _ensure_one_open_loop_index() -> None:
+    """At most one open kind=job row per session."""
+    _close_extra_open_loops()
+    statement = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_task_runs_one_open_loop "
+        "ON task_runs (session_id) "
+        "WHERE kind = 'job' AND status IN ('running', 'waiting_person', 'waiting_resource')"
+    )
+    target = engine if _IS_SQLITE else ddl_engine
+    try:
+        with target.connect() as conn:
+            conn.execute(text(statement))
+            conn.commit()
+    except Exception:
+        logger.exception("one open loop index was not created")
 
 
 def _postgres_add_column_if_missing(table: str, column: str, coltype: str) -> None:
@@ -593,3 +640,4 @@ def init_db():
     _postgres_add_column_if_missing("tool_calls", "owner_token", "VARCHAR")
     _postgres_add_column_if_missing("tool_calls", "attempt", "INTEGER")
     _postgres_add_column_if_missing("tool_calls", "unresolved_at", "TIMESTAMP")
+    _ensure_one_open_loop_index()

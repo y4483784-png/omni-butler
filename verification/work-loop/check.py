@@ -90,9 +90,9 @@ def anchors() -> None:
     require("create_event" not in assign, "assign_turn writes a calendar row")
 
     chat = read("backend/app/api/chat.py")
-    branch = chat.find("elif llm_messages:")
-    stream = chat.find("stream_chat(", branch)
-    require(branch != -1 and stream != -1 and branch < stream, "chat streams when the work result has no messages")
+    require("run_agent_workflow" not in chat, "chat still runs the foreground workflow")
+    job = read("backend/app/tasks/job_body.py")
+    require("stream_chat(" in job, "the session loop no longer streams the model reply")
 
 
 def write_cfg(directory: Path, flags: dict[str, bool]) -> Path:

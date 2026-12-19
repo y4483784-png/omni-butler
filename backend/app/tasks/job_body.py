@@ -197,39 +197,65 @@ def execute_job(
         token = bind(user_id=int(user_id), generation=generation)
         try:
             if _latest_step(db, task_id) is None and last_progress_at is None:
-                started = _start(
+                if not _session_has_user_message(db, session_id):
+                    started = _start(
+                        db,
+                        user_id=int(user_id),
+                        session_id=session_id,
+                        generation=generation,
+                        goal=goal,
+                        exec_token=held_token,
+                        exec_epoch=held_epoch,
+                        intent_version=held_intent,
+                    )
+                    if started is None:
+                        return
+            if not _g("_loop_enabled")():
+                _g("_after_drain")(db, user_id=int(user_id), session_id=session_id, task_id=task_id)
+                return
+            try:
+                while True:
+                    _drive(
+                        db,
+                        user_id=int(user_id),
+                        task_id=task_id,
+                        worker=held_token,
+                        exec_epoch=held_epoch,
+                        intent_version=held_intent,
+                    )
+                    again = _g("_take_doorbell")(db, session_id)
+                    if not again:
+                        break
+                    db.refresh(pre)
+                    if str(pre.exec_token or "") != held_token or int(pre.exec_epoch or 0) != held_epoch:
+                        from app.services.resume import dispatch_task
+
+                        dispatch_task(db, task_id)
+                        break
+            except Exception as exc:
+                from app.chat_images import RequestBodyTooLarge
+
+                if not isinstance(exc, RequestBodyTooLarge):
+                    raise
+                commit_job_output(
                     db,
                     user_id=int(user_id),
                     session_id=session_id,
                     generation=generation,
-                    goal=goal,
+                    message_id=None,
+                    content="body_limit",
+                    now=datetime.now(timezone.utc),
+                    previous_commit_at=None,
+                    newer=True,
+                    call_ended=True,
                     exec_token=held_token,
                     exec_epoch=held_epoch,
                     intent_version=held_intent,
                 )
-                if started is None:
-                    return
-            if not _g("_loop_enabled")():
-                _g("_after_drain")(db, user_id=int(user_id), session_id=session_id, task_id=task_id)
-                return
-            while True:
-                _drive(
-                    db,
-                    user_id=int(user_id),
-                    task_id=task_id,
-                    worker=held_token,
-                    exec_epoch=held_epoch,
-                    intent_version=held_intent,
-                )
-                again = _g("_take_doorbell")(db, session_id)
-                if not again:
-                    break
-                db.refresh(pre)
-                if str(pre.exec_token or "") != held_token or int(pre.exec_epoch or 0) != held_epoch:
-                    from app.services.resume import dispatch_task
-
-                    dispatch_task(db, task_id)
-                    break
+                try:
+                    task_run.stop(user_id=int(user_id), generation=generation)
+                except task_run.LateResult:
+                    pass
             _g("_after_drain")(db, user_id=int(user_id), session_id=session_id, task_id=task_id)
         finally:
             reset(token)
@@ -246,6 +272,15 @@ def _task_user_id(task_run_id: int) -> int | None:
         return int(row.user_id)
     finally:
         db.close()
+
+
+def _session_has_user_message(db, session_id: int) -> bool:
+    return (
+        db.query(Message.id)
+        .filter(Message.session_id == int(session_id), Message.role == "user")
+        .first()
+        is not None
+    )
 
 
 def _latest_step(db, task_id: int):
@@ -472,18 +507,33 @@ def _take_doorbell(db, session_id: int) -> bool:
 
 def _after_drain(db, *, user_id: int, session_id: int, task_id: int) -> None:
     from app.core.db import begin_immediate
-    from app.services.resume import dispatch_task, ring_session
+    from app.services.resume import dispatch_task, enqueue_job, ring_session
     from app.services.session_doorbell import peek, release_if_quiet
     from app.services.session_inbox import has_pending, max_open_job
 
     job = db.get(TaskRun, int(task_id))
     if job is not None:
         db.refresh(job)
+        if str(job.status) == "completed":
+            _finish_completed_turn(db, job)
     top = max_open_job(db, user_id=int(user_id), session_id=int(session_id))
+    if has_pending(db, int(session_id)) and top is None:
+        goal = ""
+        if job is not None:
+            goal = job.goal or ""
+        task_id_next = enqueue_job(
+            db,
+            user_id=int(user_id),
+            session_id=int(session_id),
+            goal=goal,
+            dispatch=True,
+        )
+        del task_id_next
+        return
     if (
         has_pending(db, int(session_id))
         and top is not None
-        and (job is None or int(top.id) != int(job.id))
+        and (job is None or int(top.id) != int(job.id) or str(job.status) == "completed")
     ):
         begin_immediate(db)
         ring_session(db, int(session_id))
@@ -499,6 +549,62 @@ def _after_drain(db, *, user_id: int, session_id: int, task_id: int) -> None:
     if ringing:
         if top is not None:
             dispatch_task(db, int(top.id))
+        elif has_pending(db, int(session_id)):
+            enqueue_job(
+                db,
+                user_id=int(user_id),
+                session_id=int(session_id),
+                goal="" if job is None else (job.goal or ""),
+                dispatch=True,
+            )
+
+
+def _finish_completed_turn(db, job: TaskRun) -> None:
+    from app.api.chat import _refresh_context_isolated, _remember_turn_isolated
+    from app.services.session_inbox import delivered_rows
+
+    user_text = job.goal or ""
+    delivered = delivered_rows(db, int(job.session_id), task_run_id=int(job.id))
+    if delivered:
+        user_text = delivered[-1].text or user_text
+    assistant = (
+        db.query(Message)
+        .filter(Message.session_id == int(job.session_id), Message.role == "assistant")
+        .order_by(Message.id.desc())
+        .first()
+    )
+    assistant_text = "" if assistant is None else str(assistant.content or "")
+    citations = []
+    if assistant is not None and assistant.citations:
+        try:
+            parsed = json.loads(assistant.citations)
+            if isinstance(parsed, list):
+                citations = parsed
+        except json.JSONDecodeError:
+            citations = []
+    document_ids = None
+    from app.models.models import Session as ChatSession
+    from app.agents.context.working_state import load_working_state
+
+    session = db.get(ChatSession, int(job.session_id))
+    if session is not None:
+        stored = load_working_state(session).get("last_document_ids")
+        if isinstance(stored, list):
+            document_ids = [int(item) for item in stored if str(item).isdigit() or isinstance(item, int)]
+    if str(job.status) == "completed":
+        _remember_turn_isolated(
+            int(job.user_id),
+            user_text,
+            assistant_text,
+            int(job.generation),
+            "completed",
+        )
+    _refresh_context_isolated(
+        int(job.user_id),
+        int(job.session_id),
+        citations=citations or None,
+        document_ids=document_ids,
+    )
 
 
 def _leave_before_model(job: TaskRun) -> bool:
@@ -599,10 +705,32 @@ def _request(db, job: TaskRun, hold, pulse: "_HoldPulse"):
         return None, None
     if _executor is not None:
         return _executor(messages, tools), None
-    streamed = asyncio.run(_stream_turn(db, job, messages, tools, hold, pulse))
+    streamed = _run_stream(db, job, messages, tools, hold, pulse)
     if streamed is None:
         return None, None
     return streamed
+
+
+def _run_stream(db, job: TaskRun, messages: list[dict], tools: list[dict], hold, pulse: "_HoldPulse"):
+    """Drive the job stream even when the caller already sits on an event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(_stream_turn(db, job, messages, tools, hold, pulse))
+    box: dict = {}
+
+    def _target() -> None:
+        try:
+            box["value"] = asyncio.run(_stream_turn(db, job, messages, tools, hold, pulse))
+        except Exception as exc:
+            box["error"] = exc
+
+    thread = threading.Thread(target=_target, name="job-stream", daemon=True)
+    thread.start()
+    thread.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 _WRAP_UP_SOON = "步数即将用尽。先给出目前能确定的结论，不要再开新的写入。"
@@ -625,28 +753,128 @@ def _budget_request(db, job: TaskRun, messages: list[dict], tools: list[dict]) -
     return messages, tools
 
 
+def _loop_document_ids(db, job: TaskRun) -> list[int] | None:
+    from app.agents.context.working_state import load_working_state
+    from app.models.models import Session as ChatSession
+
+    session = db.get(ChatSession, int(job.session_id))
+    if session is None:
+        return None
+    stored = load_working_state(session).get("last_document_ids")
+    if not isinstance(stored, list) or not stored:
+        return None
+    ids: list[int] = []
+    for item in stored:
+        try:
+            ids.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return ids or None
+
+
+def _loop_history(db, job: TaskRun) -> tuple[list[dict], str, int | None]:
+    from app.services.message_format import model_turn
+    from app.services.session_inbox import delivered_rows
+
+    delivered = delivered_rows(db, int(job.session_id), task_run_id=int(job.id))
+    cutoff = None
+    current = job.goal or ""
+    if delivered:
+        current = delivered[0].text or current
+        for item in delivered:
+            if item.message_id is not None:
+                cutoff = int(item.message_id) if cutoff is None else min(cutoff, int(item.message_id))
+    query = db.query(Message).filter(Message.session_id == int(job.session_id))
+    if cutoff is not None:
+        query = query.filter(Message.id < int(cutoff))
+    rows = query.order_by(Message.id.asc()).all()
+    history = [model_turn(row) for row in rows]
+    if cutoff is None and history and history[-1].get("role") == "user" and history[-1].get("content") == current:
+        history = history[:-1]
+    return history, current, cutoff
+
+
+def _context_messages(db, job: TaskRun, history: list[dict], current: str) -> list[dict]:
+    from app.agents.context import build_context
+    from app.agents.context.assembler import compose_answer_messages
+    from app.api.chat import ChatRequest, _prepare_session_context
+    from app.models.models import Session as ChatSession
+    from app.services.memory import load_memory_prompt
+
+    session = db.get(ChatSession, int(job.session_id))
+    req = ChatRequest(
+        session_id=int(job.session_id),
+        message=current,
+        document_ids=_loop_document_ids(db, job) or [],
+    )
+    prepared = _prepare_session_context(
+        db,
+        req,
+        user_id=int(job.user_id),
+        load_kb_flags=False,
+        user_message=current,
+        history_override=history,
+        void_drafts=False,
+    )
+    session = prepared[0] or session
+    memory_block = load_memory_prompt(db, int(job.user_id))
+    bundle = build_context(
+        session=session,
+        history=history,
+        message=current,
+        pending_calendar=None,
+        memory_block=memory_block,
+    )
+    messages, _pool, _included = compose_answer_messages(
+        bundle=bundle,
+        hist=list(bundle.answer_history),
+        message=current,
+        pool_text="",
+        memory_block=memory_block,
+        rebuild_pool=None,
+        sandbox_note="",
+        has_evidence_system=False,
+    )
+    return messages
+
+
 def _transcript(db, job: TaskRun, blocks) -> list[dict]:
     from app.services.loop_round import Phase, model_tool_name, stored_reasoning
+    from app.services.session_inbox import delivered_rows, is_consumer
 
-    goal = job.goal or ""
-    if blocks:
-        content: str | list = [{"type": "text", "text": goal}, *list(blocks)]
+    history, current, _cutoff = _loop_history(db, job)
+    delivered = delivered_rows(db, int(job.session_id), task_run_id=int(job.id))
+    opening = current if delivered else (job.goal or current)
+    if delivered or history:
+        messages = _context_messages(db, job, history, opening)
     else:
-        content = goal
-    messages: list[dict] = [{"role": "user", "content": content}]
+        messages = []
+    if not messages or messages[-1].get("role") != "user":
+        if blocks:
+            messages.append({"role": "user", "content": [{"type": "text", "text": opening}, *list(blocks)]})
+        else:
+            messages.append({"role": "user", "content": opening})
+    elif blocks:
+        text = messages[-1].get("content") or opening
+        if not isinstance(text, str):
+            text = opening
+        messages[-1] = {"role": "user", "content": [{"type": "text", "text": text}, *list(blocks)]}
+
     steps = (
         db.query(TaskStep)
         .filter(TaskStep.task_run_id == job.id)
         .order_by(TaskStep.seq.asc())
         .all()
     )
-    from app.services.session_inbox import delivered_rows, is_consumer
-
     by_seq: dict[int, list[str]] = {}
     consumer = is_consumer(db, job)
-    for item in delivered_rows(db, int(job.session_id), task_run_id=int(job.id)):
+    opening_seen = False
+    for item in delivered:
+        if not opening_seen and item.text == opening:
+            opening_seen = True
+            continue
         by_seq.setdefault(int(item.after_seq), []).append(item.text)
-    for text in by_seq.get(0, []):
+    for text in by_seq.pop(0, []):
         messages.append({"role": "user", "content": text})
     for step in steps:
         if step.phase == Phase.RESULTS_READY.value:
@@ -725,6 +953,11 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
                 runaway = True
                 break
             reasoning.append(item.text)
+            if message_id is not None:
+                row = db.get(Message, message_id)
+                if row is not None:
+                    row.reasoning = "".join(reasoning)
+                    db.commit()
             continue
         if isinstance(item, AnswerDelta):
             if visible_watch.feed(item.text):
@@ -792,6 +1025,11 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
         if stored is None:
             return None
         message_id, _previous = stored
+        if message_id is not None and thought:
+            row = db.get(Message, message_id)
+            if row is not None:
+                row.reasoning = thought
+                db.commit()
     specs = tuple(
         ToolCallSpec(slot["id"], slot["name"], slot["arguments"])
         for _index, slot in sorted(fragments.items())
@@ -916,6 +1154,7 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
                 return "again"
         if result.denied:
             return _stored(db, hold, row.tool_call_id, result.deny_reason or "未执行", rejected=True)
+        _store_citations(db, job, result)
         return _stored(db, hold, row.tool_call_id, _result_text(result), rejected=False)
     pending_claims = [
         row
@@ -997,21 +1236,73 @@ def _reject_uninvoked(db, row: ToolCall, user_id: int) -> str | None:
 
 def _invoke(db, job: TaskRun, row: ToolCall):
     from app.agents.harness.gateway import invoke
+    from app.agents.harness.surface import surface_for_login
     from app.agents.harness.types import ToolContext
 
+    history, current, _cutoff = _loop_history(db, job)
     return invoke(
         row.name,
         ToolContext(
             db=db,
-            message=job.goal or "",
-            history=[],
+            message=current or job.goal or "",
+            history=history,
             user_id=int(job.user_id),
+            document_ids=_loop_document_ids(db, job),
             task_id=int(job.id),
             generation=int(job.generation),
             require_task=True,
+            surface=surface_for_login(),
         ),
         _load(row.arguments),
     )
+
+
+def _store_citations(db, job: TaskRun, result) -> None:
+    evidence = getattr(result, "evidence", None) or []
+    citations = []
+    for index, item in enumerate(evidence, start=1):
+        if not isinstance(item, dict):
+            continue
+        source = item.get("source_type")
+        if source in ("calendar", "sandbox"):
+            continue
+        citations.append(
+            {
+                "index": item.get("index") or index,
+                "filename": item.get("filename"),
+                "title": item.get("title"),
+                "snippet": item.get("snippet"),
+                "url": (item.get("url") or "").strip() or None,
+                "source_type": source,
+            }
+        )
+    if not citations:
+        return
+    row = (
+        db.query(Message)
+        .filter(Message.session_id == int(job.session_id), Message.role == "assistant")
+        .order_by(Message.id.desc())
+        .first()
+    )
+    if row is None:
+        row = Message(
+            session_id=int(job.session_id),
+            role="assistant",
+            content="",
+            citations=json.dumps(citations, ensure_ascii=False),
+        )
+        db.add(row)
+    else:
+        existing = []
+        if row.citations:
+            try:
+                parsed = json.loads(row.citations)
+                if isinstance(parsed, list):
+                    existing = parsed
+            except json.JSONDecodeError:
+                existing = []
+        row.citations = json.dumps([*existing, *citations], ensure_ascii=False)
+    db.commit()
 
 
 def _result_text(result) -> str:

@@ -46,6 +46,8 @@ jobs:
           cancel_status=$?
           python3 verification/loop/check.py --break-expire
           expire_status=$?
+          python3 verification/loop/check.py --break-second-loop
+          second_loop_status=$?
           python3 verification/loop/check.py --witness ordered-resume
           ordered_status=$?
           python3 verification/loop/check.py --witness post-confirm
@@ -61,5 +63,6 @@ jobs:
           test "$early_status" -eq 1
           test "$cancel_status" -eq 1
           test "$expire_status" -eq 1
+          test "$second_loop_status" -eq 1
           test "$ordered_status" -eq 1
           test "$post_status" -eq 1

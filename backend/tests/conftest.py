@@ -35,6 +35,15 @@ def _reset_call_delivery():
     reset_delivery()
 
 
+@pytest.fixture(autouse=True)
+def _reset_job_executor():
+    from app.tasks.job import set_executor
+
+    set_executor(None)
+    yield
+    set_executor(None)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _db_schema_ready():
     """Create tables and bootstrap admin for the test session."""
@@ -149,19 +158,9 @@ def fake_llm(monkeypatch):
         }
 
     def _complete_json_object(messages, result_model, *args, **kwargs):
-        from app.agents.dispatch import TalkReply
         from app.agents.harness.critique import CritiqueVerdict
         from app.agents.router import RouterDecision, RouterReply
 
-        if result_model is TalkReply:
-            return result_model.model_validate(
-                {
-                    "relation": "ask",
-                    "target_generation": None,
-                    "web": "allow",
-                    "ask": "",
-                }
-            )
         if result_model in (RouterDecision, RouterReply):
             return result_model.model_validate(
                 {
@@ -197,9 +196,9 @@ def fake_llm(monkeypatch):
     monkeypatch.setattr("app.core.llm.complete_json", _complete_json)
     monkeypatch.setattr("app.core.llm.complete_json_object", _complete_json_object)
     monkeypatch.setattr("app.agents.router.complete_json_object", _complete_json_object)
-    monkeypatch.setattr("app.agents.dispatch.complete_json_object", _complete_json_object, raising=False)
     monkeypatch.setattr("app.agents.workflow.complete_text", _complete_text)
-    monkeypatch.setattr("app.api.chat.stream_chat", _stream)
+    monkeypatch.setattr("app.core.config.settings.llm_api_key", "test-key")
+    monkeypatch.setattr("app.tasks.job_body.settings.llm_api_key", "test-key")
     # Seams bound at import time: patching app.core.llm alone leaves these pointing at
     # the real client, so with a live key in .env the test would call the network.
     monkeypatch.setattr("app.agents.harness.critique.complete_text", _critique, raising=False)

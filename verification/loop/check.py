@@ -29,6 +29,7 @@ HELD = (
     "SavedResultBeforeModel",
     "CancelledConfirmNeverExecutes",
     "ExpiredConfirmNeverExecutes",
+    "OneActiveLoopPerSession",
 )
 
 BREAKS = {
@@ -42,6 +43,7 @@ BREAKS = {
     "break_early_model": ("breakEarlyModel", "SavedResultBeforeModel"),
     "break_cancel": ("breakCancel", "CancelledConfirmNeverExecutes"),
     "break_expire": ("breakExpire", "ExpiredConfirmNeverExecutes"),
+    "break_second_loop": ("breakSecondLoop", "OneActiveLoopPerSession"),
 }
 
 COVERAGE = {
@@ -325,6 +327,9 @@ def anchors() -> None:
     job = read("backend/app/tasks/job_body.py")
     require_save_before_execute(job)
     require_pending_before_invoke(loop, job)
+    writer = read("backend/app/services/task_run.py")
+    require("def ensure_session_loop(" in writer, "task_run.py no longer reuses one session loop")
+    require("OpenLoopExists" in writer, "task_run.py no longer rejects a second open loop")
 
     llm = read("backend/app/core/llm.py")
     stream = between(llm, "async def stream_chat(", "def complete_text(")
@@ -415,6 +420,7 @@ def main() -> None:
     parser.add_argument("--break-early-model", action="store_true")
     parser.add_argument("--break-cancel", action="store_true")
     parser.add_argument("--break-expire", action="store_true")
+    parser.add_argument("--break-second-loop", action="store_true")
     parser.add_argument("--witness", choices=tuple(COVERAGE))
     args = parser.parse_args()
     flags = {name: bool(getattr(args, name.replace("-", "_"))) for name in BREAKS}

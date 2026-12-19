@@ -76,6 +76,7 @@ CONSTANT
   breakEarlyModel = FALSE
   breakCancel = FALSE
   breakExpire = FALSE
+  breakSecondLoop = FALSE
 """
 
 

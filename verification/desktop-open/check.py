@@ -67,7 +67,7 @@ def anchors() -> None:
     chat = read("backend/app/api/chat.py")
     request = between(chat, "class ChatRequest(BaseModel):", "\n\n")
     require("desktop" not in request, "ChatRequest stores a desktop field")
-    require("surface_for_login()" in chat, "chat does not mint the surface from the login")
+    require("surface_for_login()" in read("backend/app/tasks/job_body.py"), "the session loop does not mint the surface from the login")
 
     executor = read("desktop/executor.py")
     perform = between(executor, "def perform(", "def run_argv")

@@ -290,8 +290,12 @@ def check_anchors() -> tuple[bool, bool]:
         "reloadSessionMessages no longer keeps a settled card when it reloads messages.",
     )
     require(
-        "publish_schedule_claim" in read("backend/app/api/chat.py"),
-        "the chat stream no longer opens a confirm claim before showing the card.",
+        "bind_claim(" in read("backend/app/services/loop_round.py"),
+        "the session loop no longer opens a confirm claim before showing the card.",
+    )
+    require(
+        "schedule_card" in read("backend/app/api/chat.py"),
+        "the chat stream no longer forwards a confirm card.",
     )
     void_draft = py_block(calendar, "def void_draft_schedule_cards")
     require(

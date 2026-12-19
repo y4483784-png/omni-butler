@@ -35,7 +35,7 @@ def test_wrapped_llm_infra_is_not_scored_as_empty_answer(monkeypatch):
     def boom(*_a, **_k):
         raise RuntimeError("answer node failed") from LLMInfraError("APITimeoutError: timed out")
 
-    monkeypatch.setattr("app.agents.workflow.run_agent_workflow", boom)
+    monkeypatch.setattr("app.eval.agent_e2e._run_session_loop", boom)
     task = {
         "id": "t",
         "query": "你好",
@@ -79,7 +79,7 @@ def test_router_infra_is_infra_error_not_workflow_error(monkeypatch):
     def boom(*_a, **_k):
         raise RouterInfraError("工具规划失败：RateLimitError: slow down")
 
-    monkeypatch.setattr("app.agents.dispatch.plan_tools", boom)
+    monkeypatch.setattr("app.eval.agent_e2e._run_session_loop", boom)
     res = run_task(object(), _chat_task())
     assert res.failed_layer == "infra_error"
     assert res.completion_ok is False
@@ -93,7 +93,7 @@ def test_router_schema_error_stays_in_core_denominator(monkeypatch):
     def boom(*_a, **_k):
         raise RouterError("工具规划失败：schema 校验失败")
 
-    monkeypatch.setattr("app.agents.workflow.run_agent_workflow", boom)
+    monkeypatch.setattr("app.eval.agent_e2e._run_session_loop", boom)
     res = run_task(object(), _chat_task())
     assert res.failed_layer == "workflow_error"
 

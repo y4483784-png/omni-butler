@@ -559,7 +559,7 @@ def test_watchdog_copies_a_finished_read_and_refuses_a_stale_one(probes) -> None
         db.close()
     assert _job(task_id).status == "running"
 
-    stale_id, _generation = _open_running(user_id, session_id, READ, {"path": "old.txt"})
+    stale_id, _generation = _open_running(user_id, _session(user_id), READ, {"path": "old.txt"})
     assert _drive(user_id, stale_id, _generation) == "leave"
     moment = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=21)
     db = SessionLocal()
