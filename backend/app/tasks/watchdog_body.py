@@ -98,6 +98,18 @@ def run_sweep() -> None:
             return
         db.rollback()
         try:
+            from app.services.resume import dispatch_session_jobs
+            from app.services.session_doorbell import list_ringing, list_suspended
+
+            ringing = set(list_ringing(db))
+            ringing.update(list_suspended(db))
+            db.rollback()
+            for session_id in sorted(ringing):
+                dispatch_session_jobs(db, int(session_id))
+        except Exception:
+            logger.exception("watchdog doorbell recovery failed")
+            db.rollback()
+        try:
             from app.services.loop_round import expire_due_confirm_claims
             from app.services.resume import dispatch_task
 
