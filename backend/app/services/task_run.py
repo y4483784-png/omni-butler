@@ -623,11 +623,13 @@ def apply_intent(
         )
     task_run_id = row.id
     inbox_id = int(inbox.id)
+    session_id = int(row.session_id)
+    owner_id = int(row.user_id)
     db.commit()
     if dispatch:
-        from app.services.resume import dispatch_task
+        from app.services.resume import dispatch_inbox_consumer
 
-        dispatch_task(db, int(task_run_id))
+        dispatch_inbox_consumer(db, user_id=owner_id, session_id=session_id)
     return IntentApply(
         applied=True,
         task_run_id=task_run_id,

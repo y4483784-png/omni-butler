@@ -445,10 +445,9 @@ def _apply_talk(
         if not applied.applied:
             return TalkReply(relation="ask", target_generation=None, web="allow", ask=relation.ask or ""), None
         _bind_job_images(db, user_id=user_id, task_run_id=applied.task_run_id, images=images)
-        from app.services.resume import dispatch_task
+        from app.services.resume import dispatch_inbox_consumer
 
-        if applied.task_run_id is not None:
-            dispatch_task(db, int(applied.task_run_id))
+        dispatch_inbox_consumer(db, user_id=int(user_id), session_id=int(session_id))
         return relation, applied
     if relation.relation == "cancel" and relation.target_generation is not None:
         try:

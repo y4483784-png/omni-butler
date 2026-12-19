@@ -61,6 +61,7 @@ def upgrade() -> None:
             sa.Column("receipt", sa.String(), nullable=False, server_default=""),
             sa.Column("enqueued_seq", sa.Integer(), nullable=False),
             sa.Column("after_seq", sa.Integer(), nullable=False, server_default="0"),
+            sa.Column("task_run_id", sa.Integer(), sa.ForeignKey("task_runs.id"), nullable=True),
             sa.Column("created_at", sa.DateTime(), nullable=False),
             sa.Column("updated_at", sa.DateTime(), nullable=False),
             sa.CheckConstraint(_KIND_SQL, name="ck_session_inbox_kind"),
@@ -69,7 +70,16 @@ def upgrade() -> None:
             sa.Index(f"ix_{_INBOX}_user_id", "user_id"),
             sa.Index(f"ix_{_INBOX}_session_id", "session_id"),
             sa.Index("ix_session_inbox_session_kind_seq", "session_id", "kind", "enqueued_seq"),
+            sa.Index(f"ix_{_INBOX}_task_run_id", "task_run_id"),
         )
+    else:
+        inspector = sa.inspect(bind)
+        inbox_cols = {column["name"] for column in inspector.get_columns(_INBOX)}
+        if "task_run_id" not in inbox_cols:
+            op.add_column(
+                _INBOX,
+                sa.Column("task_run_id", sa.Integer(), nullable=True),
+            )
     if bind.dialect.name != "postgresql":
         return
     inspector = sa.inspect(bind)

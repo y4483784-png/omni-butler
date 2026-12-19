@@ -456,7 +456,7 @@ def _consume_inbox(db, job: TaskRun) -> None:
     db.refresh(job)
     if not is_consumer(db, job):
         return
-    consume_promoted(db, int(job.session_id))
+    consume_promoted(db, int(job.session_id), task_run_id=int(job.id))
     db.commit()
 
 
@@ -481,16 +481,15 @@ def _after_drain(db, *, user_id: int, session_id: int, task_id: int) -> None:
         db.refresh(job)
     top = max_open_job(db, user_id=int(user_id), session_id=int(session_id))
     if (
-        job is not None
-        and job.status in {"completed", "stopped"}
-        and has_pending(db, int(session_id))
+        has_pending(db, int(session_id))
         and top is not None
-        and int(top.id) != int(job.id)
+        and (job is None or int(top.id) != int(job.id))
     ):
         begin_immediate(db)
         ring_session(db, int(session_id))
         db.commit()
-        dispatch_task(db, int(top.id))
+        if str(top.status) != "waiting_person":
+            dispatch_task(db, int(top.id))
         return
     begin_immediate(db)
     ringing = peek(db, int(session_id))
@@ -645,11 +644,10 @@ def _transcript(db, job: TaskRun, blocks) -> list[dict]:
 
     by_seq: dict[int, list[str]] = {}
     consumer = is_consumer(db, job)
-    if consumer:
-        for item in delivered_rows(db, int(job.session_id)):
-            by_seq.setdefault(int(item.after_seq), []).append(item.text)
-        for text in by_seq.get(0, []):
-            messages.append({"role": "user", "content": text})
+    for item in delivered_rows(db, int(job.session_id), task_run_id=int(job.id)):
+        by_seq.setdefault(int(item.after_seq), []).append(item.text)
+    for text in by_seq.get(0, []):
+        messages.append({"role": "user", "content": text})
     for step in steps:
         if step.phase == Phase.RESULTS_READY.value:
             calls = (
@@ -684,9 +682,8 @@ def _transcript(db, job: TaskRun, blocks) -> list[dict]:
                 )
         elif consumer and step.phase == Phase.FINAL_ANSWER.value and (step.content or ""):
             messages.append({"role": "assistant", "content": step.content})
-        if consumer:
-            for text in by_seq.get(int(step.seq), []):
-                messages.append({"role": "user", "content": text})
+        for text in by_seq.get(int(step.seq), []):
+            messages.append({"role": "user", "content": text})
     return messages
 
 

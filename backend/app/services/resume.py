@@ -501,6 +501,15 @@ def enqueue_job(
     return task_id
 
 
+def dispatch_inbox_consumer(db: Session, *, user_id: int, session_id: int) -> int:
+    from app.services.session_inbox import max_open_job
+
+    top = max_open_job(db, user_id=int(user_id), session_id=int(session_id))
+    if top is None or str(top.status) == "waiting_person":
+        return 0
+    return dispatch_task(db, int(top.id))
+
+
 def ring_session(db: Session, session_id: int) -> None:
     from app.services.session_doorbell import ring
 

@@ -49,6 +49,7 @@ class InboxRow:
     receipt: str
     enqueued_seq: int
     after_seq: int
+    task_run_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,7 @@ def _row(item: SessionInbox) -> InboxRow:
         receipt=str(item.receipt or ""),
         enqueued_seq=int(item.enqueued_seq),
         after_seq=int(item.after_seq or 0),
+        task_run_id=None if item.task_run_id is None else int(item.task_run_id),
     )
 
 
@@ -103,16 +105,19 @@ def pending_rows(db: Session, session_id: int) -> list[InboxRow]:
     return [_row(item) for item in rows]
 
 
-def delivered_rows(db: Session, session_id: int) -> list[InboxRow]:
-    rows = (
-        db.query(SessionInbox)
-        .filter(
-            SessionInbox.session_id == int(session_id),
-            SessionInbox.status.in_((STATUS_PROMOTED, STATUS_CONSUMED)),
-        )
-        .order_by(SessionInbox.enqueued_seq.asc())
-        .all()
+def delivered_rows(
+    db: Session,
+    session_id: int,
+    *,
+    task_run_id: int | None = None,
+) -> list[InboxRow]:
+    query = db.query(SessionInbox).filter(
+        SessionInbox.session_id == int(session_id),
+        SessionInbox.status.in_((STATUS_PROMOTED, STATUS_CONSUMED)),
     )
+    if task_run_id is not None:
+        query = query.filter(SessionInbox.task_run_id == int(task_run_id))
+    rows = query.order_by(SessionInbox.enqueued_seq.asc()).all()
     return [_row(item) for item in rows if str(item.text or "")]
 
 
@@ -215,14 +220,27 @@ def _latest_step_seq(db: Session, task_run_id: int) -> int:
     return int(current or 0)
 
 
-def promote_one(db: Session, inbox_id: int, *, after_seq: int = 0) -> int:
+def promote_one(
+    db: Session,
+    inbox_id: int,
+    *,
+    after_seq: int = 0,
+    task_run_id: int | None = None,
+) -> int:
     """Conditional promote. A second consumer gets 0 rows."""
     begin_immediate(db)
+    values = {
+        "status": STATUS_PROMOTED,
+        "after_seq": int(after_seq),
+        "updated_at": _clock(),
+    }
+    if task_run_id is not None:
+        values["task_run_id"] = int(task_run_id)
     result = db.execute(
         update(SessionInbox)
         .where(SessionInbox.id == int(inbox_id))
         .where(SessionInbox.status == STATUS_PENDING)
-        .values(status=STATUS_PROMOTED, after_seq=int(after_seq), updated_at=_clock())
+        .values(**values)
     )
     return int(result.rowcount or 0)
 
@@ -249,7 +267,7 @@ def promote(
     after_seq = _latest_step_seq(db, int(consumer.id))
     promoted: list[InboxRow] = []
     for item in boundary.items:
-        if promote_one(db, item.id, after_seq=after_seq) != 1:
+        if promote_one(db, item.id, after_seq=after_seq, task_run_id=int(consumer.id)) != 1:
             continue
         promoted.append(
             InboxRow(
@@ -263,6 +281,7 @@ def promote(
                 receipt=item.receipt,
                 enqueued_seq=item.enqueued_seq,
                 after_seq=after_seq,
+                task_run_id=int(consumer.id),
             )
         )
     return tuple(promoted)
@@ -281,11 +300,12 @@ def consume(db: Session, inbox_ids: list[int] | tuple[int, ...]) -> int:
     return int(result.rowcount or 0)
 
 
-def consume_promoted(db: Session, session_id: int) -> int:
+def consume_promoted(db: Session, session_id: int, *, task_run_id: int) -> int:
     begin_immediate(db)
     result = db.execute(
         update(SessionInbox)
         .where(SessionInbox.session_id == int(session_id))
+        .where(SessionInbox.task_run_id == int(task_run_id))
         .where(SessionInbox.status == STATUS_PROMOTED)
         .values(status=STATUS_CONSUMED, updated_at=_clock())
     )

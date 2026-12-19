@@ -103,6 +103,7 @@ class SessionInbox(Base):
     receipt = Column(String, nullable=False, default="", server_default=sql_text("''"))
     enqueued_seq = Column(Integer, nullable=False)
     after_seq = Column(Integer, nullable=False, default=0, server_default=sql_text("0"))
+    task_run_id = Column(Integer, ForeignKey("task_runs.id"), nullable=True, index=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
