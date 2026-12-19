@@ -240,29 +240,83 @@ def _sqlite_add_column_if_missing(table: str, column: str, coltype: str) -> None
             conn.commit()
 
 
+_LEGACY_LOOP_CLOSED = "旧任务已结束，请再发一次"
+_OPEN_LOOP_STATUSES = "('running', 'waiting_person', 'waiting_resource')"
+_TERMINAL_CALL_STATES = "('result', 'rejected', 'expired', 'cancelled', 'unknown')"
+
+
+def _table_present(conn, name: str) -> bool:
+    if conn.dialect.name == "sqlite":
+        row = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table' AND name = :name"),
+            {"name": name},
+        ).fetchone()
+        return row is not None
+    row = conn.execute(text("SELECT to_regclass(:name)"), {"name": name}).scalar()
+    return row is not None
+
+
+def close_extra_open_loops(conn) -> None:
+    """Keep the newest open job. Stop extras, cancel their calls, and leave a note."""
+    if not _table_present(conn, "task_runs"):
+        return
+    extras = conn.execute(
+        text(
+            "SELECT id, session_id FROM task_runs AS newer "
+            "WHERE kind = 'job' "
+            f"AND status IN {_OPEN_LOOP_STATUSES} "
+            "AND generation < ("
+            "SELECT MAX(older.generation) FROM task_runs AS older "
+            "WHERE older.session_id = newer.session_id "
+            "AND older.kind = 'job' "
+            f"AND older.status IN {_OPEN_LOOP_STATUSES}"
+            ")"
+        )
+    ).fetchall()
+    if not extras:
+        return
+    noted: set[int] = set()
+    can_cancel = _table_present(conn, "task_steps") and _table_present(conn, "tool_calls")
+    can_note = _table_present(conn, "messages")
+    for row_id, session_id in extras:
+        extra_id = int(row_id)
+        if can_cancel:
+            conn.execute(
+                text(
+                    "UPDATE tool_calls SET state = 'cancelled' "
+                    f"WHERE state NOT IN {_TERMINAL_CALL_STATES} "
+                    "AND task_step_id IN ("
+                    "SELECT id FROM task_steps WHERE task_run_id = :task_id"
+                    ")"
+                ),
+                {"task_id": extra_id},
+            )
+        conn.execute(
+            text(
+                "UPDATE task_runs SET status = 'stopped', exec_token = NULL, "
+                "hold_until = NULL, dispatch_token = NULL, dispatch_until = NULL "
+                "WHERE id = :id"
+            ),
+            {"id": extra_id},
+        )
+        session_key = int(session_id)
+        if can_note and session_key not in noted:
+            conn.execute(
+                text(
+                    "INSERT INTO messages (session_id, role, content, citations, schedule_card, artifact) "
+                    "VALUES (:session_id, 'assistant', :content, '', '', '')"
+                ),
+                {"session_id": session_key, "content": _LEGACY_LOOP_CLOSED},
+            )
+            noted.add(session_key)
+
+
 def _close_extra_open_loops() -> None:
     """Keep the newest open job per session so the unique index can be created."""
     target = engine if _IS_SQLITE else ddl_engine
     try:
         with target.connect() as conn:
-            extras = conn.execute(
-                text(
-                    "SELECT id FROM task_runs AS newer "
-                    "WHERE kind = 'job' "
-                    "AND status IN ('running', 'waiting_person', 'waiting_resource') "
-                    "AND generation < ("
-                    "SELECT MAX(older.generation) FROM task_runs AS older "
-                    "WHERE older.session_id = newer.session_id "
-                    "AND older.kind = 'job' "
-                    "AND older.status IN ('running', 'waiting_person', 'waiting_resource')"
-                    ")"
-                )
-            ).fetchall()
-            for (row_id,) in extras:
-                conn.execute(
-                    text("UPDATE task_runs SET status = 'stopped' WHERE id = :id"),
-                    {"id": int(row_id)},
-                )
+            close_extra_open_loops(conn)
             conn.commit()
     except Exception:
         logger.exception("legacy open loops were not closed")

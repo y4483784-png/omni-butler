@@ -559,9 +559,20 @@ def _after_drain(db, *, user_id: int, session_id: int, task_id: int) -> None:
             )
 
 
+_finished_turns: set[int] = set()
+_finished_turns_lock = threading.Lock()
+
+
 def _finish_completed_turn(db, job: TaskRun) -> None:
     from app.api.chat import _refresh_context_isolated, _remember_turn_isolated
     from app.services.session_inbox import delivered_rows
+
+    task_id = int(job.id)
+    if str(job.status) == "completed":
+        with _finished_turns_lock:
+            if task_id in _finished_turns:
+                return
+            _finished_turns.add(task_id)
 
     user_text = job.goal or ""
     delivered = delivered_rows(db, int(job.session_id), task_run_id=int(job.id))
@@ -772,24 +783,45 @@ def _loop_document_ids(db, job: TaskRun) -> list[int] | None:
     return ids or None
 
 
+def _naive_stamp(value):
+    if value is None:
+        return None
+    if getattr(value, "tzinfo", None) is not None:
+        return value.replace(tzinfo=None)
+    return value
+
+
 def _loop_history(db, job: TaskRun) -> tuple[list[dict], str, int | None]:
     from app.services.message_format import model_turn
     from app.services.session_inbox import delivered_rows
 
     delivered = delivered_rows(db, int(job.session_id), task_run_id=int(job.id))
+    own_ids: set[int] = set()
     cutoff = None
     current = job.goal or ""
     if delivered:
         current = delivered[0].text or current
         for item in delivered:
             if item.message_id is not None:
-                cutoff = int(item.message_id) if cutoff is None else min(cutoff, int(item.message_id))
-    query = db.query(Message).filter(Message.session_id == int(job.session_id))
-    if cutoff is not None:
-        query = query.filter(Message.id < int(cutoff))
-    rows = query.order_by(Message.id.asc()).all()
-    history = [model_turn(row) for row in rows]
-    if cutoff is None and history and history[-1].get("role") == "user" and history[-1].get("content") == current:
+                message_id = int(item.message_id)
+                own_ids.add(message_id)
+                cutoff = message_id if cutoff is None else min(cutoff, message_id)
+    started = _naive_stamp(job.created_at)
+    rows = (
+        db.query(Message)
+        .filter(Message.session_id == int(job.session_id))
+        .order_by(Message.id.asc())
+        .all()
+    )
+    history = []
+    for row in rows:
+        if int(row.id) in own_ids:
+            continue
+        written = _naive_stamp(row.created_at)
+        if started is not None and written is not None and written > started:
+            continue
+        history.append(model_turn(row))
+    if not own_ids and history and history[-1].get("role") == "user" and history[-1].get("content") == current:
         history = history[:-1]
     return history, current, cutoff
 

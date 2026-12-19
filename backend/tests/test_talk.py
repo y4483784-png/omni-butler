@@ -752,6 +752,103 @@ def test_talk_revision_upgrades_sqlite(tmp_path):
     engine.dispose()
 
 
+def test_one_open_loop_revision_upgrades_sqlite(tmp_path):
+    database = tmp_path / "open-loop.db"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = f"sqlite:///{database}"
+    env["DATABASE_MIGRATE_URL"] = ""
+    env["REDIS_ENABLED"] = "false"
+    backend = Path(__file__).resolve().parents[1]
+
+    def alembic(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", *args],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    before = alembic("upgrade", "0029_session_inbox_doorbell")
+    assert before.returncode == 0, before.stderr
+    from sqlalchemy import create_engine
+
+    engine = create_engine(env["DATABASE_URL"])
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (external_id, name, password_hash, is_active, is_admin) "
+                "VALUES ('legacy-loop', 'legacy', '', 1, 0)"
+            )
+        )
+        user_id = conn.execute(text("SELECT id FROM users WHERE external_id = 'legacy-loop'")).scalar_one()
+        conn.execute(
+            text("INSERT INTO sessions (user_id, title) VALUES (:user_id, 'legacy')"),
+            {"user_id": user_id},
+        )
+        session_id = conn.execute(text("SELECT id FROM sessions WHERE title = 'legacy'")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO task_runs (user_id, session_id, generation, status, allowed_tools, kind, goal, "
+                "web_constraint, intent_version, dispatch_epoch, exec_epoch, continuation_due) "
+                "VALUES (:user_id, :session_id, 1, 'running', '[]', 'job', 'older', 'allow', 1, 0, 1, 0)"
+            ),
+            {"user_id": user_id, "session_id": session_id},
+        )
+        older_id = conn.execute(text("SELECT id FROM task_runs WHERE generation = 1")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO task_runs (user_id, session_id, generation, status, allowed_tools, kind, goal, "
+                "web_constraint, intent_version, dispatch_epoch, exec_epoch, continuation_due) "
+                "VALUES (:user_id, :session_id, 2, 'running', '[]', 'job', 'newer', 'allow', 1, 0, 1, 0)"
+            ),
+            {"user_id": user_id, "session_id": session_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO task_steps (user_id, task_run_id, seq, phase, content, reasoning_content) "
+                "VALUES (:user_id, :task_id, 1, 'awaiting_results', '', '')"
+            ),
+            {"user_id": user_id, "task_id": older_id},
+        )
+        step_id = conn.execute(text("SELECT id FROM task_steps WHERE task_run_id = :task_id"), {"task_id": older_id}).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO tool_calls (user_id, task_step_id, tool_call_id, position, name, arguments, state, intent_version) "
+                "VALUES (:user_id, :step_id, 'legacy-call', 0, 'web', '{}', 'running', 1)"
+            ),
+            {"user_id": user_id, "step_id": step_id},
+        )
+    upgrade = alembic("upgrade", "head")
+    assert upgrade.returncode == 0, upgrade.stderr
+    with engine.connect() as conn:
+        index_sql = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'uq_task_runs_one_open_loop'")
+        ).scalar()
+        jobs = conn.execute(text("SELECT generation, status FROM task_runs ORDER BY generation")).fetchall()
+        call_state = conn.execute(text("SELECT state FROM tool_calls")).scalar()
+        notes = conn.execute(
+            text("SELECT content FROM messages WHERE session_id = :session_id AND role = 'assistant'"),
+            {"session_id": session_id},
+        ).fetchall()
+    assert index_sql is not None
+    assert "uq_task_runs_one_open_loop" in index_sql
+    assert jobs == [(1, "stopped"), (2, "running")]
+    assert call_state == "cancelled"
+    assert [row[0] for row in notes] == ["旧任务已结束，请再发一次"]
+    down = alembic("downgrade", "0029_session_inbox_doorbell")
+    assert down.returncode == 0, down.stderr
+    with engine.connect() as conn:
+        gone = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE name = 'uq_task_runs_one_open_loop'")
+        ).fetchone()
+    assert gone is None
+    again = alembic("upgrade", "head")
+    assert again.returncode == 0, again.stderr
+    engine.dispose()
+
+
 def test_init_db_adds_talk_columns_on_an_existing_sqlite_file(tmp_path):
     database = tmp_path / "old.db"
     conn = sqlite3.connect(database)
@@ -1004,6 +1101,82 @@ def test_second_request_includes_the_previous_assistant_turn(plain_client: TestC
     assert "remember this" in blob
 
 
+def test_leftover_steer_keeps_the_previous_assistant_reply(plain_client: TestClient, fake_llm):
+    from app.core.llm import AnswerDelta
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    seen: list[list] = []
+    injected = {"done": False}
+    first = "m1-hello"
+    steer = "m2-steer"
+    answer = "m3-answer"
+
+    async def capture(messages, *_args, **_kwargs):
+        seen.append(list(messages))
+        if not injected["done"]:
+            injected["done"] = True
+            db = SessionLocal()
+            try:
+                set_rls_context(db, user_id)
+                row = Message(session_id=session_id, role="user", content=steer)
+                db.add(row)
+                db.commit()
+                db.refresh(row)
+                enqueue_steer(
+                    db,
+                    user_id=user_id,
+                    session_id=session_id,
+                    text=steer,
+                    message_id=row.id,
+                )
+                ring(db, session_id)
+                db.commit()
+            finally:
+                db.close()
+            yield AnswerDelta(answer)
+            return
+        yield AnswerDelta("loop2-answer")
+
+    with patch("app.core.llm.stream_chat", side_effect=capture):
+        _post(plain_client, session_id, first)
+    jobs = _jobs(session_id)
+    assert len(jobs) == 2
+    assert [job.status for job in jobs] == ["completed", "completed"]
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(Message)
+            .filter(Message.session_id == session_id)
+            .order_by(Message.id.asc())
+            .all()
+        )
+        by_content = {row.content: row for row in rows}
+        assert by_content[steer].id < by_content[answer].id
+        inbox = (
+            db.query(SessionInbox)
+            .filter(SessionInbox.session_id == session_id)
+            .order_by(SessionInbox.enqueued_seq.asc())
+            .all()
+        )
+        assert [(row.text, row.status, row.task_run_id) for row in inbox] == [
+            (first, "consumed", jobs[0].id),
+            (steer, "consumed", jobs[1].id),
+        ]
+    finally:
+        db.close()
+    assert len(seen) >= 2
+    turns = []
+    for item in seen[-1]:
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and content in {first, answer, steer}:
+            turns.append((role, content))
+    assert turns == [("user", first), ("assistant", answer), ("user", steer)]
+
+
 def test_loop_request_includes_memory_summary_and_working_state(plain_client: TestClient, fake_llm, monkeypatch):
     from app.core.llm import AnswerDelta
     from app.models.models import MemoryItem
@@ -1058,6 +1231,39 @@ def test_completed_turn_remembers_and_refreshes_context(plain_client: TestClient
     assert remembered
     assert refreshed
     assert _jobs(session_id)[0].status == "completed"
+
+
+def test_finish_completed_turn_runs_once_for_the_same_job(plain_client: TestClient, fake_llm):
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    remembered: list[int] = []
+    refreshed: list[int] = []
+
+    def remember(*_args, **_kwargs):
+        remembered.append(1)
+
+    def refresh(*_args, **_kwargs):
+        refreshed.append(1)
+
+    with (
+        patch("app.api.chat._remember_turn_isolated", side_effect=remember),
+        patch("app.api.chat._refresh_context_isolated", side_effect=refresh),
+    ):
+        _post(plain_client, session_id, "please remember this turn once")
+        job = _jobs(session_id)[0]
+        from app.tasks.job_body import _finish_completed_turn
+
+        db = SessionLocal()
+        try:
+            set_rls_context(db, user_id)
+            row = db.get(TaskRun, job.id)
+            _finish_completed_turn(db, row)
+            _finish_completed_turn(db, row)
+        finally:
+            db.close()
+    assert remembered == [1]
+    assert refreshed == [1]
+    assert job.status == "completed"
 
 
 def test_stopped_turn_does_not_write_memory(plain_client: TestClient, fake_llm):
