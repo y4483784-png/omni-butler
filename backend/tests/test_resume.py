@@ -1940,7 +1940,7 @@ def test_a_slow_mail_send_outlives_the_first_lease_without_becoming_unknown(monk
         run_sweep()
     after = _calls(task_id)[0]
     assert after.state == "result"
-    assert after.result.startswith("已写入：")
+    assert after.result == "已确认"
     assert "结果未知" not in (after.result or "")
     assert sent == []
 

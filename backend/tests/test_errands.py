@@ -177,6 +177,60 @@ def test_connector_commit_places_once(plain_client: TestClient, shop: _ShopState
     assert rows == [(remote, "ord-1")]
 
 
+def test_errand_confirm_records_the_call_and_wakes_the_job(plain_client: TestClient, shop: _ShopState):
+    from app.core.llm import ModelTurn, ToolCallSpec
+    from app.models.models import ToolCall
+    from app.services.resume import enqueue_job
+    from app.tasks.job import set_executor
+
+    merchant = _merchant()
+    order = _order(merchant)
+    secret = "pay-secret-wake"
+    _connector(merchant, shop.base)
+    stored = _vault(plain_client, merchant, secret)
+    assert stored.status_code == 200, stored.text
+    session_id = _session()
+    answers = [
+        ModelTurn("", "", (ToolCallSpec("call-errand", "errand.place", json.dumps(order)),), "tool_calls"),
+        ModelTurn("placed", "", (), "stop"),
+    ]
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    set_executor(executor)
+    db = SessionLocal()
+    try:
+        enqueue_job(db, user_id=_admin_id(), session_id=session_id, goal="errand", web="allow")
+    finally:
+        db.close()
+    db = SessionLocal()
+    try:
+        job = db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").one()
+        assert job.status == "waiting_person"
+        token = (
+            db.query(ToolCall)
+            .filter(ToolCall.user_id == _admin_id(), ToolCall.name == "errand.place")
+            .order_by(ToolCall.id.desc())
+            .first()
+            .claim_token
+        )
+    finally:
+        db.close()
+    saved = _commit(plain_client, token, order)
+    set_executor(None)
+    assert saved.status_code == 200, saved.text
+    db = SessionLocal()
+    try:
+        call = db.query(ToolCall).filter(ToolCall.claim_token == token).one()
+        job = db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").one()
+        assert call.state == "result"
+        assert call.result == "已确认"
+        assert job.status != "waiting_person"
+    finally:
+        db.close()
+
+
 def test_empty_token_writes_nothing(plain_client: TestClient, shop: _ShopState):
     merchant = _merchant()
     pan = "4111111111114242"

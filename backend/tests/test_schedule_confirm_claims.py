@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.core.db import SessionLocal, init_db
-from app.models.models import CalendarEvent, ScheduleConfirmClaim, Session as ChatSession, User
+from app.core.db import SessionLocal, init_db, set_rls_context
+from app.models.models import CalendarEvent, ScheduleConfirmClaim, Session as ChatSession, TaskRun, TaskStep, ToolCall, User
 from app.services import task_run
 from app.services.calendar import void_draft_schedule_cards
+from app.services.loop_round import Hold, ModelTurn, ToolCallSpec, open_cards, save_turn
 from fastapi.testclient import TestClient
 
 
@@ -97,6 +99,56 @@ def test_closed_token_does_not_create(plain_client: TestClient):
     saved = plain_client.post("/api/calendar", json=_body(title, "not-an-open-claim"))
     assert saved.status_code == 409, saved.text
     assert _count(title) == 0
+
+
+def test_release_cancels_the_awaiting_call_and_returns_ok(plain_client: TestClient):
+    user_id = _admin_id()
+    session_id = _session()
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        turn = task_run.open_alongside(
+            db,
+            user_id=user_id,
+            session_id=session_id,
+            kind="job",
+            goal="cancel-card",
+            web_constraint="allow",
+        )
+        row = db.get(TaskRun, turn.id)
+        row.exec_token = "worker"
+        row.exec_epoch = 1
+        row.hold_until = datetime(2030, 1, 1)
+        db.commit()
+        hold = Hold(
+            user_id=user_id,
+            generation=turn.generation,
+            exec_token="worker",
+            exec_epoch=1,
+            intent_version=1,
+        )
+        raw = {"mail_to": ["a@example.com"], "subject": "Release", "body": "hello"}
+        save_turn(
+            db,
+            hold=hold,
+            turn=ModelTurn("", "", (ToolCallSpec("call-a", "mail.send", json.dumps(raw)),), "tool_calls"),
+        )
+        step = db.query(TaskStep).filter(TaskStep.task_run_id == turn.id).one()
+        tokens = open_cards(db, hold=hold, step_id=step.id)
+    finally:
+        db.close()
+    released = plain_client.post(f"/api/calendar/confirm-claims/{tokens[0]}/release")
+    assert released.status_code == 200, released.text
+    assert released.json() == {"ok": True}
+    db = SessionLocal()
+    try:
+        call = db.query(ToolCall).filter(ToolCall.claim_token == tokens[0]).one()
+        claim = db.get(ScheduleConfirmClaim, tokens[0])
+        assert call.state == "cancelled"
+        assert call.result == "已取消"
+        assert claim.status == "cancelled"
+    finally:
+        db.close()
 
 
 def test_void_cancels_an_open_claim(plain_client: TestClient):

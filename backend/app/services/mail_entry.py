@@ -388,6 +388,9 @@ def _write_acceptance(
             remote_request_id=provider_id,
             parts=parts,
         )
+        from app.services.loop_round import note_confirmed
+
+        note_confirmed(db, user_id=user_id, token=token)
         finish_confirm(db, token, commit=False)
         view = _seal(
             db,
@@ -400,6 +403,9 @@ def _write_acceptance(
         db.rollback()
         raise
     db.commit()
+    from app.services.loop_round import wake_confirmed_job
+
+    wake_confirmed_job(db, user_id=user_id, token=token)
     return view
 
 

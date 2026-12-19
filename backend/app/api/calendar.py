@@ -510,9 +510,14 @@ def _seal_schedule_write(db: Session, token: str | None) -> None:
         if key
         else None
     )
+    user_id = int(claim.user_id) if claim is not None else None
     if claim is not None:
-        note_confirmed(db, user_id=int(claim.user_id), token=key)
+        note_confirmed(db, user_id=user_id, token=key)
     finish_confirm(db, token)
+    if user_id is not None:
+        from app.services.loop_round import wake_confirmed_job
+
+        wake_confirmed_job(db, user_id=user_id, token=key)
 
 
 def record_create_success(db: Session, user_id: int, token: str | None, event_row_id: int) -> None:
@@ -575,6 +580,9 @@ def record_create_success(db: Session, user_id: int, token: str | None, event_ro
         commit=False,
     )
     db.commit()
+    from app.services.loop_round import wake_confirmed_job
+
+    wake_confirmed_job(db, user_id=user_id, token=key)
 
 
 def _release_unsent(db: Session) -> None:

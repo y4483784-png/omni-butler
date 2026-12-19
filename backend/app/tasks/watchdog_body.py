@@ -97,6 +97,15 @@ def run_sweep() -> None:
             db.rollback()
             return
         db.rollback()
+        try:
+            from app.services.loop_round import expire_due_confirm_claims
+            from app.services.resume import dispatch_task
+
+            for task_run_id in expire_due_confirm_claims(db):
+                dispatch_task(db, int(task_run_id))
+        except Exception:
+            logger.exception("watchdog confirm expiry failed")
+            db.rollback()
         for task_run_id in ids:
             try:
                 notice_running(db, task_run_id)

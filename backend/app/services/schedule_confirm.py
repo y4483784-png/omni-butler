@@ -787,7 +787,17 @@ def release_schedule_claim(db: Session, user_id: int, token: str) -> None:
     claim.status = "cancelled"
     _stamp_claim_phase(db, claim.session_id, claim.token, "cancelled")
     _emit_claim(db, claim)
+    from app.services.loop_round import CANCELLED_TEXT, LoopEvent, settle_awaiting_confirm, wake_confirmed_job
+
+    settle_awaiting_confirm(
+        db,
+        user_id=user_id,
+        token=key,
+        event=LoopEvent.CANCEL_CALL,
+        result=CANCELLED_TEXT,
+    )
     db.commit()
+    wake_confirmed_job(db, user_id=user_id, token=key)
 
 
 def task_ids_for_tokens(db: Session, tokens: list[str]) -> set[int]:

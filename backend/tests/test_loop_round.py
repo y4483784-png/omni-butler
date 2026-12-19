@@ -659,3 +659,65 @@ def test_a_safe_mail_name_stores_the_dotted_action_and_replays_safe():
     assert replayed == ["mail_send"]
     assert re.fullmatch(r"^[a-zA-Z0-9_-]+$", replayed[0])
     assert _call_rows(db, mail_step.id)[0].name == "mail.send"
+
+
+def test_length_finish_rejects_saved_calls_without_leaving_them_pending():
+    db, hold, turn = _held()
+    saved = save_turn(
+        db,
+        hold=hold,
+        turn=ModelTurn(
+            content="",
+            reasoning="",
+            tool_calls=(ToolCallSpec("call-a", "kb", "{}"),),
+            finish="length",
+        ),
+    )
+    assert saved is not None
+    assert saved.phase is Phase.RESULTS_READY
+    row = _call_rows(db, _steps(db, turn.id)[0].id)[0]
+    assert row.state == "rejected"
+    assert row.result == "输出达到长度上限，参数可能不完整，需要重发。"
+    assert begin_read(db, hold=hold, tool_call_id="call-a") == "stale"
+
+
+def test_cancel_confirm_marks_the_awaiting_call_cancelled():
+    from app.services.schedule_confirm import release_schedule_claim
+
+    db, hold, turn = _held()
+    raw = _mail("Cancel me")
+    save_turn(db, hold=hold, turn=_model(ToolCallSpec("call-a", "mail.send", json.dumps(raw))))
+    tokens = open_cards(db, hold=hold, step_id=_steps(db, turn.id)[0].id)
+    dispatched: list[int] = []
+
+    def capture(_db, task_run_id, now=None):
+        dispatched.append(int(task_run_id))
+        return 0
+
+    with patch("app.services.resume.dispatch_task", capture):
+        release_schedule_claim(db, hold.user_id, tokens[0])
+    row = _call_rows(db, _steps(db, turn.id)[0].id)[0]
+    assert row.state == "cancelled"
+    assert row.result == "已取消"
+    assert db.get(ScheduleConfirmClaim, tokens[0]).status == "cancelled"
+    assert _job(db, turn.id).continuation_due is True
+    assert dispatched == [turn.id]
+
+
+def test_expire_confirm_marks_the_awaiting_call_expired():
+    from app.services.loop_round import expire_due_confirm_claims
+
+    db, hold, turn = _held()
+    raw = _mail("Expire me")
+    save_turn(db, hold=hold, turn=_model(ToolCallSpec("call-a", "mail.send", json.dumps(raw))))
+    tokens = open_cards(db, hold=hold, step_id=_steps(db, turn.id)[0].id)
+    claim = db.get(ScheduleConfirmClaim, tokens[0])
+    claim.expires_at = datetime(2020, 1, 1)
+    db.commit()
+    woken = expire_due_confirm_claims(db, now=datetime(2020, 1, 2))
+    row = _call_rows(db, _steps(db, turn.id)[0].id)[0]
+    assert woken == (turn.id,)
+    assert row.state == "expired"
+    assert row.result == "已过期"
+    assert db.get(ScheduleConfirmClaim, tokens[0]).status == "expired"
+    assert _job(db, turn.id).continuation_due is True

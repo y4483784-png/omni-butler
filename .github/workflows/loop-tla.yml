@@ -42,6 +42,10 @@ jobs:
           duplicate_status=$?
           python3 verification/loop/check.py --break-early-model
           early_status=$?
+          python3 verification/loop/check.py --break-cancel
+          cancel_status=$?
+          python3 verification/loop/check.py --break-expire
+          expire_status=$?
           python3 verification/loop/check.py --witness ordered-resume
           ordered_status=$?
           python3 verification/loop/check.py --witness post-confirm
@@ -55,5 +59,7 @@ jobs:
           test "$continuation_status" -eq 1
           test "$duplicate_status" -eq 1
           test "$early_status" -eq 1
+          test "$cancel_status" -eq 1
+          test "$expire_status" -eq 1
           test "$ordered_status" -eq 1
           test "$post_status" -eq 1

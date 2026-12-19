@@ -784,7 +784,7 @@ async def stream_chat(
                 choice = choices[0]
                 finish = getattr(choice, "finish_reason", None)
                 if finish:
-                    if job and finish in ("stop", "tool_calls"):
+                    if job and finish in ("stop", "tool_calls", "length"):
                         finish_seen = finish
                     else:
                         kind = classify_finish(finish, thinking=call.thinking, role=role)
@@ -824,7 +824,7 @@ async def stream_chat(
         else:
             _store_usage()
         if job:
-            if finish_seen not in ("stop", "tool_calls"):
+            if finish_seen not in ("stop", "tool_calls", "length"):
                 raise LLMStructuredError(f"finish_reason={finish_seen}")
             yield ToolRoundEnd(finish=finish_seen)
 

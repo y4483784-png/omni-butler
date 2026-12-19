@@ -792,6 +792,64 @@ def test_mail_entry_does_not_name_google():
     assert "googleapis" not in text
 
 
+def test_mail_confirm_records_the_call_and_wakes_the_job(plain_client: TestClient, monkeypatch):
+    import json
+    from unittest.mock import patch
+
+    from app.agents.harness.types import ToolResult
+    from app.core.llm import ModelTurn, ToolCallSpec
+    from app.models.models import ToolCall
+    from app.tasks.job import set_executor
+
+    session_id = _session()
+    subject = _subject()
+    raw = {"mail_to": ["a@example.com"], "subject": subject, "body": "请查收。"}
+    answers = [
+        ModelTurn("", "", (ToolCallSpec("call-mail", "mail.send", json.dumps(raw)),), "tool_calls"),
+        ModelTurn("sent", "", (), "stop"),
+    ]
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    set_executor(executor)
+    from app.services.resume import enqueue_job
+
+    db = SessionLocal()
+    try:
+        enqueue_job(db, user_id=_admin_id(), session_id=session_id, goal="mail", web="allow")
+    finally:
+        db.close()
+    db = SessionLocal()
+    try:
+        job = db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").one()
+        assert job.status == "waiting_person"
+        token = db.query(ToolCall).filter(ToolCall.task_step_id.isnot(None), ToolCall.claim_token.isnot(None)).filter(
+            ToolCall.user_id == _admin_id()
+        ).order_by(ToolCall.id.desc()).first().claim_token
+        assert db.query(ToolCall).filter(ToolCall.claim_token == token).one().state == "awaiting_confirm"
+    finally:
+        db.close()
+    offered = _propose(plain_client, session_id, subject=subject)
+    assert offered.status_code == 200, offered.text
+    assert offered.json()["confirm_token"] == token
+    fake = _FakeTransport()
+    with _use_transport(monkeypatch, fake, "memory"):
+        with patch("app.agents.harness.gateway.invoke", lambda *_args, **_kwargs: ToolResult(direct_answer="card")):
+            sent = _send(plain_client, token, subject=subject)
+    set_executor(None)
+    assert sent.status_code == 200, sent.text
+    db = SessionLocal()
+    try:
+        call = db.query(ToolCall).filter(ToolCall.claim_token == token).one()
+        job = db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").one()
+        assert call.state == "result"
+        assert call.result == "已确认"
+        assert job.status != "waiting_person"
+    finally:
+        db.close()
+
+
 def test_outbound_prefix_is_rejected(plain_client: TestClient):
     session_id = _session()
     saved = _submit(plain_client, session_id, "out:not-a-caller-id")
