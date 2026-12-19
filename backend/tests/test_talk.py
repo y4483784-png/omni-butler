@@ -92,35 +92,32 @@ def _open_job(
         db.close()
 
 
-def test_job_survives_begin_turn():
+def test_a_session_cannot_open_a_second_loop():
     user_id, session_id = _pair()
     job = _open_job(user_id, session_id)
     assert job.kind == "job"
     assert job.status == "running"
     assert job.goal == "alpha"
-    assert job.web_constraint == "allow"
-    assert job.intent_version == 1
-    assert job.exec_token is None
-    assert job.dispatch_token is None
-    turn = task_run.begin_turn(user_id=user_id, session_id=session_id)
-    assert turn.kind == "turn"
-    assert turn.status == "running"
+    with pytest.raises(task_run.OpenLoopExists):
+        _open_job(user_id, session_id, goal="second")
     kept = task_run.get(user_id=user_id, generation=job.generation)
     assert kept is not None
     assert kept.status == "running"
-    assert kept.kind == "job"
+    assert kept.goal == "alpha"
 
 
-def test_stopping_the_turn_leaves_the_job_running():
+def test_ensure_session_loop_reuses_the_open_row():
     user_id, session_id = _pair()
-    job = _open_job(user_id, session_id)
-    turn = task_run.begin_turn(user_id=user_id, session_id=session_id)
-    stopped = task_run.stop(user_id=user_id, generation=turn.generation)
-    assert stopped.status == "stopped"
-    assert stopped.kind == "turn"
-    kept = task_run.get(user_id=user_id, generation=job.generation)
-    assert kept is not None
-    assert kept.status == "running"
+    first = _open_job(user_id, session_id, goal="alpha")
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        again = task_run.ensure_session_loop(db, user_id=user_id, session_id=session_id, goal="beta")
+        db.commit()
+    finally:
+        db.close()
+    assert again.id == first.id
+    assert again.goal == "alpha"
 
 
 def test_continue_job_from_running_completed_or_stopped_rejects():
@@ -279,7 +276,7 @@ def _phase(session_id: int, token: str) -> str | None:
 def test_supplement_changes_only_that_job_and_its_open_claim():
     user_id, session_id = _pair()
     job = _open_job(user_id, session_id, goal="alpha")
-    other = _open_job(user_id, session_id, goal="beta", web="forbid")
+    other = _open_job(user_id, _session(user_id), goal="beta", web="forbid")
     _set_hold(user_id, job.generation, "worker-old")
     armed = _issue(user_id, session_id, job.id, title="armed card")
     db = SessionLocal()
@@ -563,7 +560,7 @@ def test_apply_intent_on_a_turn_changes_nothing():
 def test_a_later_allow_job_leaves_the_forbid_job():
     user_id, session_id = _pair()
     first = _open_job(user_id, session_id, goal="secret", web="forbid")
-    second = _open_job(user_id, session_id, goal="public", web="allow")
+    second = _open_job(user_id, _session(user_id), goal="public", web="allow")
     assert task_run.get(user_id=user_id, generation=first.generation).web_constraint == "forbid"
     assert task_run.get(user_id=user_id, generation=second.generation).web_constraint == "allow"
     assert task_run.get(user_id=user_id, generation=first.generation).status == "running"
@@ -573,7 +570,7 @@ def test_a_later_allow_job_leaves_the_forbid_job():
 def test_job_snapshot_lists_the_open_confirm_token_on_that_job():
     user_id, session_id = _pair()
     waiting = _open_job(user_id, session_id, goal="wait")
-    other = _open_job(user_id, session_id, goal="other")
+    other = _open_job(user_id, _session(user_id), goal="other")
     task_run.wait_for_person(user_id=user_id, generation=waiting.generation)
     token = _issue(user_id, session_id, waiting.id, title="wait card")
     db = SessionLocal()
@@ -585,7 +582,7 @@ def test_job_snapshot_lists_the_open_confirm_token_on_that_job():
         db.close()
     by_id = {row["id"]: row for row in snapshot["jobs"]}
     assert by_id[waiting.id]["confirm_tokens"] == [token]
-    assert by_id[other.id]["confirm_tokens"] == []
+    assert other.id not in by_id
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
@@ -599,6 +596,7 @@ def test_job_snapshot_lists_the_open_confirm_token_on_that_job():
     by_id = {row["id"]: row for row in snapshot["jobs"]}
     assert token in by_id[waiting.id]["confirm_tokens"]
     assert all(row["token"] != token for row in snapshot["claims"])
+    assert other.id not in by_id
 
 
 def test_void_keeps_a_waiting_job_card_and_cancels_a_turn_draft():
@@ -754,6 +752,103 @@ def test_talk_revision_upgrades_sqlite(tmp_path):
     engine.dispose()
 
 
+def test_one_open_loop_revision_upgrades_sqlite(tmp_path):
+    database = tmp_path / "open-loop.db"
+    env = os.environ.copy()
+    env["DATABASE_URL"] = f"sqlite:///{database}"
+    env["DATABASE_MIGRATE_URL"] = ""
+    env["REDIS_ENABLED"] = "false"
+    backend = Path(__file__).resolve().parents[1]
+
+    def alembic(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "alembic", *args],
+            cwd=backend,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    before = alembic("upgrade", "0029_session_inbox_doorbell")
+    assert before.returncode == 0, before.stderr
+    from sqlalchemy import create_engine
+
+    engine = create_engine(env["DATABASE_URL"])
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (external_id, name, password_hash, is_active, is_admin) "
+                "VALUES ('legacy-loop', 'legacy', '', 1, 0)"
+            )
+        )
+        user_id = conn.execute(text("SELECT id FROM users WHERE external_id = 'legacy-loop'")).scalar_one()
+        conn.execute(
+            text("INSERT INTO sessions (user_id, title) VALUES (:user_id, 'legacy')"),
+            {"user_id": user_id},
+        )
+        session_id = conn.execute(text("SELECT id FROM sessions WHERE title = 'legacy'")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO task_runs (user_id, session_id, generation, status, allowed_tools, kind, goal, "
+                "web_constraint, intent_version, dispatch_epoch, exec_epoch, continuation_due) "
+                "VALUES (:user_id, :session_id, 1, 'running', '[]', 'job', 'older', 'allow', 1, 0, 1, 0)"
+            ),
+            {"user_id": user_id, "session_id": session_id},
+        )
+        older_id = conn.execute(text("SELECT id FROM task_runs WHERE generation = 1")).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO task_runs (user_id, session_id, generation, status, allowed_tools, kind, goal, "
+                "web_constraint, intent_version, dispatch_epoch, exec_epoch, continuation_due) "
+                "VALUES (:user_id, :session_id, 2, 'running', '[]', 'job', 'newer', 'allow', 1, 0, 1, 0)"
+            ),
+            {"user_id": user_id, "session_id": session_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO task_steps (user_id, task_run_id, seq, phase, content, reasoning_content) "
+                "VALUES (:user_id, :task_id, 1, 'awaiting_results', '', '')"
+            ),
+            {"user_id": user_id, "task_id": older_id},
+        )
+        step_id = conn.execute(text("SELECT id FROM task_steps WHERE task_run_id = :task_id"), {"task_id": older_id}).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO tool_calls (user_id, task_step_id, tool_call_id, position, name, arguments, state, intent_version) "
+                "VALUES (:user_id, :step_id, 'legacy-call', 0, 'web', '{}', 'running', 1)"
+            ),
+            {"user_id": user_id, "step_id": step_id},
+        )
+    upgrade = alembic("upgrade", "head")
+    assert upgrade.returncode == 0, upgrade.stderr
+    with engine.connect() as conn:
+        index_sql = conn.execute(
+            text("SELECT sql FROM sqlite_master WHERE name = 'uq_task_runs_one_open_loop'")
+        ).scalar()
+        jobs = conn.execute(text("SELECT generation, status FROM task_runs ORDER BY generation")).fetchall()
+        call_state = conn.execute(text("SELECT state FROM tool_calls")).scalar()
+        notes = conn.execute(
+            text("SELECT content FROM messages WHERE session_id = :session_id AND role = 'assistant'"),
+            {"session_id": session_id},
+        ).fetchall()
+    assert index_sql is not None
+    assert "uq_task_runs_one_open_loop" in index_sql
+    assert jobs == [(1, "stopped"), (2, "running")]
+    assert call_state == "cancelled"
+    assert [row[0] for row in notes] == ["旧任务已结束，请再发一次"]
+    down = alembic("downgrade", "0029_session_inbox_doorbell")
+    assert down.returncode == 0, down.stderr
+    with engine.connect() as conn:
+        gone = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE name = 'uq_task_runs_one_open_loop'")
+        ).fetchone()
+    assert gone is None
+    again = alembic("upgrade", "head")
+    assert again.returncode == 0, again.stderr
+    engine.dispose()
+
+
 def test_init_db_adds_talk_columns_on_an_existing_sqlite_file(tmp_path):
     database = tmp_path / "old.db"
     conn = sqlite3.connect(database)
@@ -816,20 +911,7 @@ assert claim[0] == 1, claim
     assert ran.returncode == 0, ran.stdout + ran.stderr
 
 
-_FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "talk_classifier.json").read_text())
-_WF = {
-    "intent": "chat",
-    "forced": False,
-    "citations": [],
-    "thinking_steps": [],
-    "llm_messages": [],
-    "schedule_card": None,
-    "artifact": None,
-    "direct_answer": "好",
-    "pending_calendar": None,
-    "answer_reasoning": "",
-}
-_FRESH = "please cancel the idea of waiting and start a fresh search"
+_WF_DONE = "你好"
 
 
 def _jobs(session_id: int) -> list[TaskRun]:
@@ -862,50 +944,52 @@ def _user_messages(session_id: int) -> list[str]:
         db.close()
 
 
-def _router(messages, result_model, *_args, **_kwargs):
-    body = json.loads(messages[-1]["content"])
-    row = dict(_FIXTURE[body["message"]])
-    if body["message"] == "stop only the first listed job" and body["open_jobs"]:
-        row["target_generation"] = body["open_jobs"][0]["generation"]
-    return result_model.model_validate(row)
+def _inbox_kinds(session_id: int) -> list[str]:
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(SessionInbox)
+            .filter(SessionInbox.session_id == session_id)
+            .order_by(SessionInbox.enqueued_seq.asc())
+            .all()
+        )
+        return [row.kind for row in rows]
+    finally:
+        db.close()
 
 
-def _post(client: TestClient, session_id: int, message: str, router=_router) -> str:
-    with (
-        patch("app.core.llm.complete_json_object", router),
-        patch("app.api.chat._run_workflow_sync", return_value=_WF),
-    ):
-        response = client.post("/api/chat", json={"session_id": session_id, "message": message})
+def _post(client: TestClient, session_id: int, message: str) -> str:
+    response = client.post("/api/chat", json={"session_id": session_id, "message": message})
     assert response.status_code == 200, response.text
     assert '"type": "done"' in response.text
     return response.text
 
 
-def test_the_saved_user_line_is_not_sent_to_the_reply_twice(plain_client: TestClient):
+def test_the_saved_user_line_is_not_sent_to_the_reply_twice(plain_client: TestClient, fake_llm):
+    from app.core.llm import AnswerDelta
+
     user_id = _admin_id()
     session_id = _session(user_id)
     seen: dict = {}
 
-    def capture(**kwargs):
-        seen["history"] = list(kwargs["history"])
-        seen["message"] = kwargs["message"]
-        return _WF
+    async def capture(messages, *_args, **_kwargs):
+        seen["messages"] = list(messages)
+        yield AnswerDelta(_WF_DONE)
 
-    with (
-        patch("app.core.llm.complete_json_object", _router),
-        patch("app.api.chat._run_workflow_sync", side_effect=capture),
-    ):
+    with patch("app.core.llm.stream_chat", side_effect=capture):
         response = plain_client.post(
             "/api/chat",
             json={"session_id": session_id, "message": "start the tea search"},
         )
     assert response.status_code == 200, response.text
-    assert seen["message"] == "start the tea search"
-    assert not any(
-        item.get("role") == "user" and item.get("content") == "start the tea search" for item in seen["history"]
-    )
+    users = [
+        item.get("content")
+        for item in seen["messages"]
+        if item.get("role") == "user" and item.get("content") == "start the tea search"
+    ]
+    assert users == ["start the tea search"]
     assert _user_messages(session_id) == ["start the tea search"]
-    assert _jobs(session_id)[0].status == "running"
+    assert _inbox_kinds(session_id) == ["steer"]
 
 
 def test_run_job_records_a_running_row_and_drops_its_binding():
@@ -934,141 +1018,301 @@ def test_run_job_records_a_running_row_and_drops_its_binding():
     assert [row.content for row in notes] == ["已开始：alpha"]
 
 
-def test_a_second_message_leaves_the_previous_job_running(plain_client: TestClient):
+def test_a_second_message_is_a_steer_on_the_same_loop(plain_client: TestClient):
     user_id = _admin_id()
     session_id = _session(user_id)
-    _post(plain_client, session_id, "start the tea search")
-    _post(plain_client, session_id, _FRESH)
+    published: list = []
+
+    def delay(*args, **_kwargs):
+        published.append(args)
+        return None
+
+    with patch("app.tasks.job.run_job.delay", side_effect=delay):
+        _post(plain_client, session_id, "start the tea search")
+        _post(plain_client, session_id, "add this to the same work")
     rows = _jobs(session_id)
-    assert [row.goal for row in rows] == ["start the tea search", _FRESH]
-    assert [row.status for row in rows] == ["running", "running"]
-    assert _user_messages(session_id) == ["start the tea search", _FRESH]
+    assert len(rows) == 1
+    assert rows[0].status == "running"
+    assert rows[0].goal == "start the tea search"
+    assert _inbox_texts(session_id) == ["start the tea search", "add this to the same work"]
+    assert _inbox_kinds(session_id) == ["steer", "steer"]
+    assert _user_messages(session_id) == ["start the tea search", "add this to the same work"]
     assert current_key() is None
 
 
-def test_cancel_word_classified_new_does_not_stop_the_earlier_job(plain_client: TestClient):
+def test_idle_and_busy_chat_sends_write_steer(plain_client: TestClient):
     user_id = _admin_id()
     session_id = _session(user_id)
-    first = _open_job(user_id, session_id, goal="budget")
-    _post(plain_client, session_id, _FRESH)
-    assert "cancel" in _FRESH
-    earlier = task_run.get(user_id=user_id, generation=first.generation)
-    assert earlier.status == "running"
-    assert earlier.goal == "budget"
-    started = [row for row in _jobs(session_id) if row.generation != first.generation]
-    assert len(started) == 1
-    assert started[0].status == "running"
-    assert started[0].goal == _FRESH
-    assert _user_messages(session_id) == [_FRESH]
+    published: list = []
+
+    def delay(*args, **_kwargs):
+        published.append(args)
+        return None
+
+    with patch("app.tasks.job.run_job.delay", side_effect=delay):
+        _post(plain_client, session_id, "hello from idle")
+        _post(plain_client, session_id, "hello while busy")
+    assert _inbox_kinds(session_id) == ["steer", "steer"]
+    assert "followup" not in _inbox_kinds(session_id)
 
 
-def test_cancel_of_the_named_job_leaves_the_other_running(plain_client: TestClient):
+def test_stop_stops_the_session_loop(plain_client: TestClient):
     user_id = _admin_id()
     session_id = _session(user_id)
-    other_session = _session(user_id)
-    first = _open_job(user_id, session_id, goal="first")
-    second = _open_job(user_id, session_id, goal="second")
-    elsewhere = _open_job(user_id, other_session, goal="elsewhere")
-    _post(plain_client, session_id, "stop only the first listed job")
-    assert task_run.get(user_id=user_id, generation=first.generation).status == "stopped"
-    assert task_run.get(user_id=user_id, generation=second.generation).status == "running"
-    assert task_run.get(user_id=user_id, generation=elsewhere.generation).status == "running"
-    assert len(_jobs(session_id)) == 2
+    job = _open_job(user_id, session_id, goal="budget")
+    response = plain_client.post("/api/chat/stop", json={"session_id": session_id})
+    assert response.status_code == 200, response.text
+    assert task_run.get(user_id=user_id, generation=job.generation).status == "stopped"
 
 
-def test_cancel_of_the_only_session_job_leaves_another_users_job_running(plain_client: TestClient):
+def test_chat_does_not_call_classify_message(plain_client: TestClient, fake_llm):
     user_id = _admin_id()
     session_id = _session(user_id)
-    other_session = _session(user_id)
-    named = _open_job(user_id, session_id, goal="budget")
-    other = _open_job(user_id, other_session, goal="other")
-    _post(plain_client, session_id, "stop the budget job")
-    assert task_run.get(user_id=user_id, generation=named.generation).status == "stopped"
-    assert task_run.get(user_id=user_id, generation=other.generation).status == "running"
-
-
-def test_ambiguous_cancel_asks_and_both_jobs_stay_running(plain_client: TestClient):
-    user_id = _admin_id()
-    session_id = _session(user_id)
-    first = _open_job(user_id, session_id, goal="one")
-    second = _open_job(user_id, session_id, goal="two")
-    _post(plain_client, session_id, "which job should stop")
-    assert task_run.get(user_id=user_id, generation=first.generation).status == "running"
-    assert task_run.get(user_id=user_id, generation=second.generation).status == "running"
-    assert task_run.get(user_id=user_id, generation=first.generation).intent_version == 1
-    assert len(_jobs(session_id)) == 2
-
-
-def test_router_failure_asks_and_does_not_stop_or_start_a_job(plain_client: TestClient):
-    user_id = _admin_id()
-    session_id = _session(user_id)
-    job = _open_job(user_id, session_id, goal="keep")
+    called: list[int] = []
 
     def boom(*_args, **_kwargs):
-        raise RuntimeError("router down")
+        called.append(1)
+        raise RuntimeError("classified")
 
-    _post(plain_client, session_id, "stop the budget job", router=boom)
-    current = task_run.get(user_id=user_id, generation=job.generation)
-    assert current.status == "running"
-    assert current.goal == "keep"
-    assert current.intent_version == 1
-    assert len(_jobs(session_id)) == 1
-
-
-def test_supplement_through_chat_changes_only_that_job(plain_client: TestClient):
-    user_id = _admin_id()
-    session_id = _session(user_id)
-    other = _open_job(user_id, _session(user_id), goal="untouched", web="forbid")
-    _post(plain_client, session_id, "start the tea search")
-    _post(plain_client, session_id, "add this to the same work")
-    rows = _jobs(session_id)
-    tea = next(row for row in rows if row.goal.startswith("start the tea search"))
-    assert tea.status == "running"
-    assert tea.web_constraint == "allow"
-    assert tea.goal == "start the tea search"
-    assert _inbox_texts(session_id) == ["add this to the same work"]
-    kept = task_run.get(user_id=user_id, generation=other.generation)
-    assert kept.status == "running"
-    assert kept.intent_version == 1
-    assert kept.web_constraint == "forbid"
-    assert kept.goal == "untouched"
-
-
-def test_forbid_on_one_job_survives_a_later_allow_job(plain_client: TestClient):
-    user_id = _admin_id()
-    session_id = _session(user_id)
-    _post(plain_client, session_id, "start the tea search")
-    _post(plain_client, session_id, "do not search from here on")
-    _post(plain_client, session_id, "start the tea search")
-    rows = _jobs(session_id)
-    assert len(rows) == 2
-    assert rows[0].web_constraint == "forbid"
-    assert rows[0].status == "running"
-    assert rows[0].goal == "start the tea search"
-    assert _inbox_texts(session_id) == ["do not search from here on"]
-    assert rows[1].web_constraint == "allow"
-    assert rows[1].status == "running"
-    assert rows[1].intent_version == 1
-
-
-def test_default_fake_relation_does_not_start_a_job(plain_client: TestClient, fake_llm):
-    user_id = _admin_id()
-    session_id = _session(user_id)
-    with patch("app.api.chat._run_workflow_sync", return_value=_WF):
-        response = plain_client.post(
-            "/api/chat",
-            json={"session_id": session_id, "message": "hello from the fake"},
-        )
-    assert response.status_code == 200, response.text
-    assert '"type": "done"' in response.text
-    assert _jobs(session_id) == []
+    with patch("app.agents.dispatch.classify_message", boom, create=True):
+        _post(plain_client, session_id, "hello from the fake")
+    assert called == []
     assert _user_messages(session_id) == ["hello from the fake"]
+    assert _jobs(session_id)
 
 
-def test_regenerate_does_not_classify_or_stop_a_job(plain_client: TestClient):
+def test_second_request_includes_the_previous_assistant_turn(plain_client: TestClient, fake_llm):
+    from app.core.llm import AnswerDelta
+
     user_id = _admin_id()
     session_id = _session(user_id)
-    job = _open_job(user_id, session_id, goal="stay")
+    seen: list[list] = []
+
+    async def capture(messages, *_args, **_kwargs):
+        seen.append(list(messages))
+        yield AnswerDelta("first-answer")
+
+    with patch("app.core.llm.stream_chat", side_effect=capture):
+        _post(plain_client, session_id, "remember this")
+        _post(plain_client, session_id, "what did you just say")
+    assert len(seen) >= 2
+    blob = json.dumps(seen[-1], ensure_ascii=False)
+    assert "first-answer" in blob
+    assert "remember this" in blob
+
+
+def test_leftover_steer_keeps_the_previous_assistant_reply(plain_client: TestClient, fake_llm):
+    from app.core.llm import AnswerDelta
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    seen: list[list] = []
+    injected = {"done": False}
+    first = "m1-hello"
+    steer = "m2-steer"
+    answer = "m3-answer"
+
+    async def capture(messages, *_args, **_kwargs):
+        seen.append(list(messages))
+        if not injected["done"]:
+            injected["done"] = True
+            db = SessionLocal()
+            try:
+                set_rls_context(db, user_id)
+                row = Message(session_id=session_id, role="user", content=steer)
+                db.add(row)
+                db.commit()
+                db.refresh(row)
+                enqueue_steer(
+                    db,
+                    user_id=user_id,
+                    session_id=session_id,
+                    text=steer,
+                    message_id=row.id,
+                )
+                ring(db, session_id)
+                db.commit()
+            finally:
+                db.close()
+            yield AnswerDelta(answer)
+            return
+        yield AnswerDelta("loop2-answer")
+
+    with patch("app.core.llm.stream_chat", side_effect=capture):
+        _post(plain_client, session_id, first)
+    jobs = _jobs(session_id)
+    assert len(jobs) == 2
+    assert [job.status for job in jobs] == ["completed", "completed"]
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(Message)
+            .filter(Message.session_id == session_id)
+            .order_by(Message.id.asc())
+            .all()
+        )
+        by_content = {row.content: row for row in rows}
+        assert by_content[steer].id < by_content[answer].id
+        inbox = (
+            db.query(SessionInbox)
+            .filter(SessionInbox.session_id == session_id)
+            .order_by(SessionInbox.enqueued_seq.asc())
+            .all()
+        )
+        assert [(row.text, row.status, row.task_run_id) for row in inbox] == [
+            (first, "consumed", jobs[0].id),
+            (steer, "consumed", jobs[1].id),
+        ]
+    finally:
+        db.close()
+    assert len(seen) >= 2
+    turns = []
+    for item in seen[-1]:
+        role = item.get("role")
+        content = item.get("content")
+        if role in {"user", "assistant"} and content in {first, answer, steer}:
+            turns.append((role, content))
+    assert turns == [("user", first), ("assistant", answer), ("user", steer)]
+
+
+def test_loop_request_includes_memory_summary_and_working_state(plain_client: TestClient, fake_llm, monkeypatch):
+    from app.core.llm import AnswerDelta
+    from app.models.models import MemoryItem
+
+    monkeypatch.setattr("app.core.config.settings.memory_enabled", True)
+    monkeypatch.setattr("app.services.memory.settings.memory_enabled", True)
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    db = SessionLocal()
+    try:
+        row = db.get(ChatSession, session_id)
+        row.context_summary = "先前约定周五复盘"
+        row.working_state = json.dumps({"last_document_ids": [7]})
+        db.add(MemoryItem(user_id=user_id, kind="preference", key="style", content="回答尽量短"))
+        db.commit()
+    finally:
+        db.close()
+    seen: dict = {}
+
+    async def capture(messages, *_args, **_kwargs):
+        seen["messages"] = list(messages)
+        yield AnswerDelta("ok")
+
+    with patch("app.core.llm.stream_chat", side_effect=capture):
+        _post(plain_client, session_id, "按上次约定继续")
+    blob = json.dumps(seen["messages"], ensure_ascii=False)
+    assert "【长期记忆】" in blob
+    assert "回答尽量短" in blob
+    assert "【会话摘要】" in blob
+    assert "先前约定周五复盘" in blob
+    assert "【当前工作状态】" in blob
+    assert "7" in blob
+
+
+def test_completed_turn_remembers_and_refreshes_context(plain_client: TestClient, fake_llm):
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    remembered: list[tuple] = []
+    refreshed: list[int] = []
+
+    def remember(*args, **kwargs):
+        remembered.append((args, kwargs))
+
+    def refresh(*args, **kwargs):
+        refreshed.append(1)
+
+    with (
+        patch("app.api.chat._remember_turn_isolated", side_effect=remember),
+        patch("app.api.chat._refresh_context_isolated", side_effect=refresh),
+    ):
+        _post(plain_client, session_id, "please remember this turn")
+    assert remembered
+    assert refreshed
+    assert _jobs(session_id)[0].status == "completed"
+
+
+def test_finish_completed_turn_runs_once_for_the_same_job(plain_client: TestClient, fake_llm):
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    remembered: list[int] = []
+    refreshed: list[int] = []
+
+    def remember(*_args, **_kwargs):
+        remembered.append(1)
+
+    def refresh(*_args, **_kwargs):
+        refreshed.append(1)
+
+    with (
+        patch("app.api.chat._remember_turn_isolated", side_effect=remember),
+        patch("app.api.chat._refresh_context_isolated", side_effect=refresh),
+    ):
+        _post(plain_client, session_id, "please remember this turn once")
+        job = _jobs(session_id)[0]
+        from app.tasks.job_body import _finish_completed_turn
+
+        db = SessionLocal()
+        try:
+            set_rls_context(db, user_id)
+            row = db.get(TaskRun, job.id)
+            _finish_completed_turn(db, row)
+            _finish_completed_turn(db, row)
+        finally:
+            db.close()
+    assert remembered == [1]
+    assert refreshed == [1]
+    assert job.status == "completed"
+
+
+def test_stopped_turn_does_not_write_memory(plain_client: TestClient, fake_llm):
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    remembered: list[int] = []
+
+    def remember(*_args, **_kwargs):
+        remembered.append(1)
+
+    job = _open_job(user_id, session_id, goal="held")
+    task_run.stop(user_id=user_id, generation=job.generation)
+    with patch("app.api.chat._remember_turn_isolated", side_effect=remember):
+        from app.tasks.job_body import _finish_completed_turn
+
+        db = SessionLocal()
+        try:
+            set_rls_context(db, user_id)
+            row = db.get(TaskRun, job.id)
+            _finish_completed_turn(db, row)
+        finally:
+            db.close()
+    assert remembered == []
+
+
+def test_disconnecting_sse_leaves_the_loop_running(plain_client: TestClient):
+    user_id = _admin_id()
+    session_id = _session(user_id)
+    published: list = []
+
+    def delay(*args, **_kwargs):
+        published.append(args)
+        return None
+
+    with patch("app.tasks.job.run_job.delay", side_effect=delay):
+        with plain_client.stream(
+            "POST",
+            "/api/chat",
+            json={"session_id": session_id, "message": "keep going"},
+        ) as response:
+            assert response.status_code == 200
+    rows = _jobs(session_id)
+    assert len(rows) == 1
+    assert rows[0].status == "running"
+
+
+def test_regenerate_does_not_classify_or_open_a_second_loop(plain_client: TestClient, fake_llm):
+    user_id = _admin_id()
+    session_id = _session(user_id)
     db = SessionLocal()
     try:
         db.add(Message(session_id=session_id, role="user", content="earlier"))
@@ -1085,18 +1329,15 @@ def test_regenerate_does_not_classify_or_stop_a_job(plain_client: TestClient):
         called.append(1)
         raise RuntimeError("classified")
 
-    with (
-        patch("app.core.llm.complete_json_object", boom),
-        patch("app.api.chat._run_workflow_sync", return_value=_WF),
-    ):
+    with patch("app.agents.dispatch.classify_message", boom, create=True):
         response = plain_client.post(
             "/api/chat",
             json={"session_id": session_id, "message": "", "regenerate_message_id": assistant_id},
         )
     assert response.status_code == 200, response.text
     assert called == []
-    assert task_run.get(user_id=user_id, generation=job.generation).status == "running"
     assert len(_jobs(session_id)) == 1
+    assert _inbox_kinds(session_id) == ["steer"]
 
 
 def test_serialize_message_marks_a_job_card_without_writing_it():

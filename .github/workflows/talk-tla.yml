@@ -21,5 +21,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Check the talk model
-        run: python3 verification/talk/check.py
+      - name: Check the talk model, then require the breaks to exit 1
+        run: |
+          python3 verification/talk/check.py
+          set +e
+          python3 verification/talk/check.py --break-followup-mid-step
+          followup_status=$?
+          python3 verification/talk/check.py --break-stop-keeps-steer
+          stop_status=$?
+          set -e
+          test "$followup_status" -eq 1
+          test "$stop_status" -eq 1

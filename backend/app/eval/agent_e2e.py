@@ -1,4 +1,4 @@
-"""End-to-end agent eval: drives the *real* ``run_agent_workflow`` graph.
+"""End-to-end agent eval: drives the session loop.
 
 Unlike the retired YZ suite (retrieve -> complete_text side path) every task goes
 through plan -> retrieve/sandbox/calendar -> reflect -> answer (+ grounding), so
@@ -228,6 +228,73 @@ def _infra_from(exc: BaseException) -> BaseException | None:
     return None
 
 
+def _run_session_loop(db, task: dict[str, Any], document_ids: list[int] | None) -> dict[str, Any]:
+    """Drive the session loop for one eval task and return answer, citations, tools."""
+    from app.models.models import Message, Session as ChatSession, TaskRun, TaskStep, ToolCall
+    from app.services.resume import enqueue_job
+    from app.services.session_inbox import enqueue_steer
+
+    kw = workflow_kwargs(task, document_ids)
+    session = ChatSession(user_id=YZ_EVAL_USER_ID, title="eval")
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    for item in kw["history"]:
+        role = item.get("role")
+        if role in {"user", "assistant"}:
+            db.add(Message(session_id=session.id, role=role, content=str(item.get("content") or "")))
+    user = Message(session_id=session.id, role="user", content=kw["message"])
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    enqueue_steer(
+        db,
+        user_id=YZ_EVAL_USER_ID,
+        session_id=int(session.id),
+        text=kw["message"],
+        message_id=int(user.id),
+    )
+    db.commit()
+    task_id = enqueue_job(
+        db,
+        user_id=YZ_EVAL_USER_ID,
+        session_id=int(session.id),
+        goal=kw["message"],
+        message_id=int(user.id),
+        dispatch=True,
+    )
+    job = db.get(TaskRun, int(task_id))
+    assistant = (
+        db.query(Message)
+        .filter(Message.session_id == session.id, Message.role == "assistant")
+        .order_by(Message.id.desc())
+        .first()
+    )
+    citations: list[dict[str, Any]] = []
+    if assistant is not None and assistant.citations:
+        try:
+            parsed = json.loads(assistant.citations)
+            if isinstance(parsed, list):
+                citations = parsed
+        except json.JSONDecodeError:
+            citations = []
+    tools: list[str] = []
+    if job is not None:
+        steps = db.query(TaskStep).filter(TaskStep.task_run_id == job.id).all()
+        for step in steps:
+            for call in db.query(ToolCall).filter(ToolCall.task_step_id == step.id).all():
+                if call.name and call.name not in tools:
+                    tools.append(call.name)
+    return {
+        "direct_answer": "" if assistant is None else str(assistant.content or ""),
+        "citations": citations,
+        "thinking_steps": [],
+        "llm_messages": [],
+        "executed_tools": tools,
+        "status": None if job is None else job.status,
+    }
+
+
 def run_task(
     db,
     task: dict[str, Any],
@@ -235,9 +302,6 @@ def run_task(
     retries: int = 4,
     key_to_id: dict[str, int] | None = None,
 ) -> TaskResult:
-    from app.agents.dispatch import assign_turn
-    from app.agents.workflow import run_agent_workflow
-
     ctx = _task_context(task)
     res = TaskResult(
         task_id=task["id"],
@@ -256,30 +320,8 @@ def run_task(
     t0 = time.monotonic()
     try:
         with trace_gateway(trace):
-            kw = workflow_kwargs(task, document_ids)
-            assignment = assign_turn(
-                kw["message"],
-                kw["history"],
-                context=None,
-                use_kb=kw["use_kb"],
-                has_kb_docs=kw["has_kb_docs"],
-                has_tabular_docs=kw["has_tabular_docs"],
-                document_ids=kw["document_ids"],
-            )
-            out = run_agent_workflow(db, assignment=assignment, **kw)
+            out = _run_session_loop(db, task, document_ids)
         answer = out.get("direct_answer") or ""
-        if not answer and out.get("llm_messages"):
-            # With usage, so the report can attribute token cost per question.
-            spoken = complete_text(
-                out["llm_messages"],
-                role=Role.CHAT,
-                retries=retries,
-                raise_on_error=True,
-            )
-            if not isinstance(spoken, Spoken):
-                spoken = Spoken(str(spoken or ""), "", None)
-            answer = spoken.content
-            res.prompt_tokens = spoken.prompt_tokens
         res.answer = answer or ""
         res.thinking_tail = list(out.get("thinking_steps") or [])[-4:]
         citations = out.get("citations") or []

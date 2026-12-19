@@ -112,26 +112,19 @@ def test_promote_takes_steers_then_one_followup_when_idle():
 
 
 def test_second_job_cannot_promote_the_same_steer():
+    import pytest
+
     user_id, session_id = _pair()
-    older = _open_job(user_id, session_id, "old")
-    newer = _open_job(user_id, session_id, "new")
+    job = _open_job(user_id, session_id, "only")
+    with pytest.raises(task_run.OpenLoopExists):
+        _open_job(user_id, session_id, "new")
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
         row = session_inbox.enqueue_steer(db, user_id=user_id, session_id=session_id, text="only-new")
         db.commit()
-        older_job = db.get(TaskRun, older.id)
-        newer_job = db.get(TaskRun, newer.id)
-        assert session_inbox.is_consumer(db, newer_job) is True
-        assert session_inbox.is_consumer(db, older_job) is False
-        skipped = session_inbox.promote(
-            db,
-            user_id=user_id,
-            session_id=session_id,
-            reach="steer",
-            job=older_job,
-        )
-        assert skipped == ()
+        held = db.get(TaskRun, job.id)
+        assert session_inbox.is_consumer(db, held) is True
         first = session_inbox.promote_one(db, row.id)
         second = session_inbox.promote_one(db, row.id)
         db.commit()

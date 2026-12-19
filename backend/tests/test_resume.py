@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
+
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
 
 import pytest
 
@@ -794,10 +800,7 @@ def test_aborting_the_chat_fetch_leaves_the_job_running(plain_client):
             {"relation": "new", "target_generation": None, "web": "allow", "ask": ""}
         )
 
-    with (
-        patch("app.core.llm.complete_json_object", router),
-        patch("app.api.chat._run_workflow_sync", return_value={"intent": "chat", "forced": None, "citations": [], "thinking_steps": [], "llm_messages": [], "direct_answer": "", "answer_reasoning": ""}),
-    ):
+    with patch("app.tasks.job.run_job.delay", return_value=None):
         with plain_client.stream(
             "POST",
             "/api/chat",
@@ -898,18 +901,17 @@ def test_a_client_at_cursor_100_receives_101_and_closing_the_stream_leaves_the_j
     assert _load(task_id).status == "running"
 
 
-def test_a_second_job_event_is_not_hidden_by_the_first_jobs_step_seq():
+def test_a_job_event_is_not_hidden_by_that_jobs_step_seq():
     user_id = _user()
     session_id = _session(user_id)
-    first = _open_job(user_id, session_id, goal="one")
-    second = _open_job(user_id, session_id, goal="two")
+    job = _open_job(user_id, session_id, goal="one")
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
         db.add(
             TaskStep(
                 user_id=user_id,
-                task_run_id=first,
+                task_run_id=job,
                 seq=50,
                 phase="calls_saved",
                 content="",
@@ -922,7 +924,7 @@ def test_a_second_job_event_is_not_hidden_by_the_first_jobs_step_seq():
             user_id=user_id,
             session_id=session_id,
             kind="status",
-            body=str(second),
+            body=str(job),
         )
         db.commit()
         delivered = events_after(db, session_id=session_id, after=0)
@@ -932,12 +934,12 @@ def test_a_second_job_event_is_not_hidden_by_the_first_jobs_step_seq():
         db.commit()
     finally:
         db.close()
-    assert published == 3
-    assert [row["seq"] for row in delivered] == [1, 2, 3]
-    assert delivered[-1]["body"] == str(second)
-    assert first_window["cursor"] == 3
+    assert published == delivered[-1]["seq"]
+    assert [row["seq"] for row in delivered] == list(range(1, published + 1))
+    assert delivered[-1]["body"] == str(job)
+    assert first_window["cursor"] == published
     assert second_window == first_window
-    assert {row["id"]: row["status"] for row in first_window["jobs"]} == {first: "running", second: "running"}
+    assert {row["id"]: row["status"] for row in first_window["jobs"]} == {job: "running"}
 
 
 def test_an_event_published_after_the_stream_opens_is_delivered(plain_client):
@@ -1692,7 +1694,7 @@ def test_a_live_card_stays_waiting_while_a_crashed_sibling_is_recovered():
     db.close()
     plain_db, plain_id, _plain_tokens = _parked_job(
         user_id,
-        session_id,
+        _session(user_id),
         [("call-plain", "mail.send", {"mail_to": ["plain@example.com"], "subject": "plain", "body": "plain"})],
     )
     plain_db.close()

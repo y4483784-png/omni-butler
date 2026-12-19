@@ -181,7 +181,7 @@ def test_unfinished_write_key_omits_generation():
     }
 
 
-def test_chat_answer_finishes_completed(auth_client):
+def test_chat_answer_finishes_completed(auth_client, fake_llm):
     from unittest.mock import patch
 
     from app.core.db import SessionLocal
@@ -209,11 +209,10 @@ def test_chat_answer_finishes_completed(auth_client):
         "direct_answer": "done",
         "pending_calendar": None,
     }
-    with patch("app.api.chat._run_workflow_sync", return_value=wf):
-        response = auth_client.post(
-            "/api/chat",
-            json={"session_id": session_id, "message": "hello"},
-        )
+    response = auth_client.post(
+        "/api/chat",
+        json={"session_id": session_id, "message": "hello"},
+    )
     assert response.status_code == 200
     rows = [
         row
@@ -252,11 +251,28 @@ def test_chat_confirm_card_stays_waiting_person(auth_client):
         "direct_answer": "请确认",
         "pending_calendar": None,
     }
-    with patch("app.api.chat._run_workflow_sync", return_value=wf):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from app.services.loop_round import ModelTurn, ToolCallSpec
+    from app.tasks.job import set_executor
+
+    title = f"card-{uuid4().hex}"
+    start = datetime(2031, 2, 1, tzinfo=timezone.utc)
+    raw = {
+        "action": "create",
+        "title": title,
+        "start_at": start.strftime("%Y-%m-%dT%H:%M:%S"),
+        "end_at": (start + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    set_executor(lambda _messages, _tools: ModelTurn("", "", (ToolCallSpec("call-a", "calendar", json.dumps(raw)),), "tool_calls"))
+    try:
         response = auth_client.post(
             "/api/chat",
             json={"session_id": session_id, "message": "约个站会"},
         )
+    finally:
+        set_executor(None)
     assert response.status_code == 200
     events = []
     for line in response.text.splitlines():
@@ -264,7 +280,7 @@ def test_chat_confirm_card_stays_waiting_person(auth_client):
             events.append(json.loads(line[5:].strip()))
     ack = next(event for event in events if event.get("type") == "ack")
     card = next(event["card"] for event in events if event.get("type") == "schedule_card")
-    assert card["task_kind"] == "turn"
+    assert card["task_kind"] == "job"
     assert "task_generation" in card
     assert "keep_task_run_id" in ack
     rows = [

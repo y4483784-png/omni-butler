@@ -52,9 +52,10 @@ def anchors() -> None:
     require("if is_stopped():" in chunk and "yield AnswerDelta(content)" in chunk, "a late answer chunk is still yielded")
     require(chunk.find("if is_stopped():") < chunk.find("yield AnswerDelta(content)"), "the late chunk is yielded before the stop read")
     require("task_run.stop(" in chat, "chat.py no longer records stop when the client leaves")
-    require("if persisted and not is_stopped():" in chat, "a stopped generation can still enter memory")
-    remember_at = chat.rfind("_remember_turn_isolated")
-    gate_at = chat.find("if persisted and not is_stopped():")
+    job = read("backend/app/tasks/job_body.py")
+    require('if str(job.status) == "completed":' in job, "a stopped generation can still enter memory")
+    remember_at = job.rfind("_remember_turn_isolated")
+    gate_at = job.find('if str(job.status) == "completed":')
     require(gate_at != -1 and remember_at != -1 and gate_at < remember_at, "memory runs before the stop gate")
     answer = workflow[workflow.find("def answer_node(") : workflow.find("def after_plan(")]
     draft_at = answer.find("draft = complete_text(")

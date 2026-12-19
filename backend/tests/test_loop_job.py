@@ -606,8 +606,9 @@ def test_a_second_run_while_held_does_not_start_again():
 
     set_executor(finish)
     _deliver(user_id, session_id, "beta")
+    _dispatch(user_id, session_id, expire=True)
     assert calls == ["alpha", "beta"]
-    assert _notes(session_id).count("已开始：beta") == 1
+    assert _job(session_id).status == "completed"
 
 
 def test_a_second_run_job_recovers_a_pending_read():
@@ -1118,20 +1119,19 @@ def test_only_the_newest_open_job_reads_the_steer():
         set_rls_context(db, user_id)
         from app.services.resume import enqueue_job
 
-        enqueue_job(db, user_id=user_id, session_id=session_id, goal="second", dispatch=False)
+        reused = enqueue_job(db, user_id=user_id, session_id=session_id, goal="second", dispatch=False)
         begin_immediate(db)
         row = enqueue_steer(db, user_id=user_id, session_id=session_id, text="steer-new")
         ring(db, session_id)
         db.commit()
         jobs = (
             db.query(TaskRun)
-            .filter(TaskRun.session_id == session_id, TaskRun.kind == "job")
-            .order_by(TaskRun.generation.asc())
+            .filter(TaskRun.session_id == session_id, TaskRun.kind == "job", TaskRun.status == "running")
             .all()
         )
-        older, newer = jobs
-        assert is_consumer(db, newer) is True
-        assert is_consumer(db, older) is False
+        assert len(jobs) == 1
+        assert int(jobs[0].id) == int(reused)
+        assert is_consumer(db, jobs[0]) is True
         assert promote_one(db, row.id) == 1
         assert promote_one(db, row.id) == 0
         db.commit()
@@ -1220,84 +1220,51 @@ def test_a_consumed_steer_does_not_enter_a_later_job_transcript():
     assert first_user == "job B unrelated later goal"
 
 
-def test_a_steer_wakes_the_newest_open_job_when_the_older_job_is_targeted():
-    from datetime import datetime, timedelta, timezone
-
+def test_a_steer_wakes_the_session_loop():
+    from app.core.db import begin_immediate
     from app.models.models import SessionInbox
     from app.services.resume import enqueue_job
-    from app.services import task_run
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
 
     user_id, session_id = _pair()
-    seen: dict[str, list[list]] = {}
+    seen: list[list] = []
 
     def executor(messages, _tools):
-        goal = messages[0]["content"]
-        seen.setdefault(str(goal), []).append(messages)
+        seen.append(messages)
         return _turn(content="done", finish="stop")
 
     set_executor(executor)
     db = SessionLocal()
     try:
         set_rls_context(db, user_id)
-        older_id = enqueue_job(
+        task_id = enqueue_job(
             db,
             user_id=user_id,
             session_id=session_id,
-            goal="older job",
+            goal="session loop",
             dispatch=False,
         )
-        newer_id = enqueue_job(
-            db,
-            user_id=user_id,
-            session_id=session_id,
-            goal="newer job",
-            dispatch=False,
-        )
-        older = db.get(TaskRun, older_id)
-        newer = db.get(TaskRun, newer_id)
-        assert older is not None and newer is not None
-        older.exec_token = "older-live"
-        older.exec_epoch = 1
-        older.hold_until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)
+        begin_immediate(db)
+        enqueue_steer(db, user_id=user_id, session_id=session_id, text="STEER-FOR-LOOP")
+        ring(db, session_id)
         db.commit()
-        older_generation = int(older.generation)
     finally:
         db.close()
-
-    db = SessionLocal()
-    try:
-        set_rls_context(db, user_id)
-        applied = task_run.apply_intent(
-            db,
-            user_id=user_id,
-            generation=older_generation,
-            text="STEER-FOR-NEW",
-            web="allow",
-            web_constraint_message_id=None,
-        )
-    finally:
-        db.close()
-    assert applied.applied is True
-    newer_seen = seen.get("newer job") or []
-    assert newer_seen, "newer job was not woken"
+    _dispatch(user_id, session_id)
+    assert seen
     assert any(
-        item.get("role") == "user" and item.get("content") == "STEER-FOR-NEW"
-        for item in newer_seen[0]
-    )
-    older_seen = seen.get("older job") or []
-    assert not any(
-        item.get("role") == "user" and item.get("content") == "STEER-FOR-NEW"
-        for messages in older_seen
-        for item in messages
+        item.get("role") == "user" and item.get("content") == "STEER-FOR-LOOP"
+        for item in seen[0]
     )
     db = SessionLocal()
     try:
-        newer = db.get(TaskRun, newer_id)
+        job = db.get(TaskRun, task_id)
         row = db.query(SessionInbox).filter(SessionInbox.session_id == session_id).one()
-        assert newer is not None
-        assert newer.status == "completed"
+        assert job is not None
+        assert job.status == "completed"
         assert row.status == "consumed"
-        assert row.text == "STEER-FOR-NEW"
+        assert row.text == "STEER-FOR-LOOP"
     finally:
         db.close()
 

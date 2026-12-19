@@ -1,4 +1,4 @@
-"""SSE routing tests: unified agent path + RouterError surfacing (no fast path)."""
+"""SSE routing tests: unified session loop path."""
 
 from __future__ import annotations
 
@@ -9,10 +9,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agents.router import RouterError
 from app.core.db import SessionLocal
-from app.models.models import Document
-from app.models.models import Session as ChatSession
+from app.models.models import Document, Message, Session as ChatSession, SessionInbox, TaskRun
 
 # app startup provisions the MinIO/S3 bucket; without boto3 the TestClient cannot boot.
 pytestmark = pytest.mark.skipif(
@@ -30,13 +28,6 @@ def _parse_sse(body: str) -> list[dict]:
     return events
 
 
-async def _fake_stream(*_args, **_kwargs):
-    from app.core.llm import AnswerDelta
-
-    for ch in "你好":
-        yield AnswerDelta(ch)
-
-
 def _seed_session_with_kb() -> int:
     db = SessionLocal()
     try:
@@ -50,78 +41,51 @@ def _seed_session_with_kb() -> int:
         db.close()
 
 
-def test_agent_path_yields_early_progress(auth_client: TestClient):
+def test_agent_path_yields_early_progress(auth_client: TestClient, fake_llm):
     sid = _seed_session_with_kb()
-    wf = {
-        "intent": "rag",
-        "forced": False,
-        "citations": [],
-        "thinking_steps": ["知识库检索"],
-        "llm_messages": [{"role": "user", "content": "根据文档总结架构"}],
-        "schedule_card": None,
-        "artifact": None,
-        "direct_answer": "摘要",
-        "pending_calendar": None,
-    }
-
-    with (
-        patch("app.api.chat._run_workflow_sync", return_value=wf),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-    ):
-        r = auth_client.post(
-            "/api/chat",
-            json={"session_id": sid, "message": "根据文档总结架构"},
-        )
+    r = auth_client.post(
+        "/api/chat",
+        json={"session_id": sid, "message": "根据文档总结架构"},
+    )
 
     assert r.status_code == 200
     events = _parse_sse(r.text)
     types = [e["type"] for e in events]
     assert types[0] == "ack"
     assert events[0]["path"] == "agent"
+    assert events[0]["kind"] == "steer"
     assert any(e.get("type") == "status" and e.get("phase") == "planning" for e in events)
-    intent_evt = next(e for e in events if e["type"] == "intent")
-    assert intent_evt["intent"] == "rag"
     assert "token" in types
     assert types[-1] == "done"
+    db = SessionLocal()
+    try:
+        rows = db.query(SessionInbox).filter(SessionInbox.session_id == sid).all()
+        assert [row.kind for row in rows] == ["steer"]
+        jobs = db.query(TaskRun).filter(TaskRun.session_id == sid, TaskRun.kind == "job").all()
+        assert len(jobs) == 1
+    finally:
+        db.close()
 
 
-def test_plain_chat_still_goes_through_agent_path(auth_client: TestClient):
-    """Fast path is removed: greetings also traverse the workflow."""
+def test_plain_chat_still_goes_through_agent_path(auth_client: TestClient, fake_llm):
     sid = _seed_session_with_kb()
-    wf = {
-        "intent": "chat",
-        "forced": False,
-        "citations": [],
-        "thinking_steps": [],
-        "llm_messages": [{"role": "user", "content": "你好呀"}],
-        "schedule_card": None,
-        "artifact": None,
-        "direct_answer": None,
-        "pending_calendar": None,
-    }
-
-    with (
-        patch("app.api.chat._run_workflow_sync", return_value=wf),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-    ):
-        r = auth_client.post("/api/chat", json={"session_id": sid, "message": "你好呀"})
+    r = auth_client.post("/api/chat", json={"session_id": sid, "message": "你好呀"})
 
     events = _parse_sse(r.text)
     assert events[0]["type"] == "ack"
     assert events[0]["path"] == "agent"
+    assert events[0]["kind"] == "steer"
     assert all(e.get("path") != "fast" for e in events)
 
 
-def test_router_error_surfaces_as_sse_error(auth_client: TestClient):
+def test_loop_failure_surfaces_as_sse_error(auth_client: TestClient, fake_llm):
     sid = _seed_session_with_kb()
 
-    def boom(**_kwargs):
-        raise RouterError("工具规划失败：schema 约束输出失败（2 次）")
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("工具规划失败：schema 约束输出失败（2 次）")
+        yield  # pragma: no cover
 
-    with (
-        patch("app.api.chat._run_workflow_sync", side_effect=boom),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-    ):
+    with patch("app.core.llm.stream_chat", side_effect=boom):
         r = auth_client.post("/api/chat", json={"session_id": sid, "message": "公司几点上班"})
 
     assert r.status_code == 200
@@ -130,7 +94,6 @@ def test_router_error_surfaces_as_sse_error(auth_client: TestClient):
     assert "error" in types
     err = next(e for e in events if e["type"] == "error")
     assert "工具规划失败" in err["content"]
-    # No fabricated chat answer
     assert "token" not in types
     assert types[-1] == "done"
 
@@ -158,28 +121,19 @@ def test_chat_rejects_sensitive_input(auth_client: TestClient, monkeypatch):
     assert task_run.list_for_user(user_id=admin_id) == before
 
 
-def test_chat_redacts_direct_answer(auth_client: TestClient, monkeypatch):
+def test_chat_redacts_direct_answer(auth_client: TestClient, fake_llm, monkeypatch):
     from app.core import moderation as mod
+    from app.core.llm import AnswerDelta
 
     monkeypatch.setattr(mod.settings, "sensitive_filter_enabled", True)
     monkeypatch.setattr(mod.settings, "sensitive_use_builtin", False)
     monkeypatch.setattr(mod.settings, "sensitive_words", "forbiddenxyz")
     sid = _seed_session_with_kb()
-    wf = {
-        "intent": "chat",
-        "forced": False,
-        "citations": [],
-        "thinking_steps": [],
-        "llm_messages": [{"role": "user", "content": "hello"}],
-        "schedule_card": None,
-        "artifact": None,
-        "direct_answer": "leak forbiddenxyz here",
-        "pending_calendar": None,
-    }
-    with (
-        patch("app.api.chat._run_workflow_sync", return_value=wf),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-    ):
+
+    async def leak(*_args, **_kwargs):
+        yield AnswerDelta("leak forbiddenxyz here")
+
+    with patch("app.core.llm.stream_chat", side_effect=leak):
         r = auth_client.post("/api/chat", json={"session_id": sid, "message": "hello"})
     assert r.status_code == 200
     events = _parse_sse(r.text)
@@ -188,16 +142,14 @@ def test_chat_redacts_direct_answer(auth_client: TestClient, monkeypatch):
     assert "***" in tokens
 
 
-def test_chat_timeout_uses_prd_copy(auth_client: TestClient):
+def test_chat_timeout_uses_prd_copy(auth_client: TestClient, fake_llm):
     sid = _seed_session_with_kb()
 
-    def boom(**_kwargs):
+    async def boom(*_args, **_kwargs):
         raise TimeoutError("deadline exceeded")
+        yield  # pragma: no cover
 
-    with (
-        patch("app.api.chat._run_workflow_sync", side_effect=boom),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-    ):
+    with patch("app.core.llm.stream_chat", side_effect=boom):
         r = auth_client.post("/api/chat", json={"session_id": sid, "message": "你好"})
 
     events = _parse_sse(r.text)
@@ -205,7 +157,7 @@ def test_chat_timeout_uses_prd_copy(auth_client: TestClient):
     assert err["content"] == "当前网络或大模型服务响应超时，请稍后重试。"
 
 
-def test_first_turn_replaces_title_after_reply(auth_client: TestClient):
+def test_first_turn_replaces_title_after_reply(auth_client: TestClient, fake_llm):
     db = SessionLocal()
     try:
         sess = ChatSession(user_id=1, title="新会话")
@@ -216,22 +168,7 @@ def test_first_turn_replaces_title_after_reply(auth_client: TestClient):
     finally:
         db.close()
 
-    wf = {
-        "intent": "chat",
-        "forced": False,
-        "citations": [],
-        "thinking_steps": [],
-        "llm_messages": [{"role": "user", "content": "帮我定明早周会"}],
-        "schedule_card": None,
-        "artifact": None,
-        "direct_answer": "已记下",
-        "pending_calendar": None,
-    }
-    with (
-        patch("app.api.chat._run_workflow_sync", return_value=wf),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
-        patch("app.api.chat.generate_session_title", return_value="周会安排"),
-    ):
+    with patch("app.api.chat.generate_session_title", return_value="周会安排"):
         r = auth_client.post("/api/chat", json={"session_id": sid, "message": "帮我定明早周会"})
 
     events = _parse_sse(r.text)
@@ -246,9 +183,9 @@ def test_first_turn_replaces_title_after_reply(auth_client: TestClient):
         db.close()
 
 
-def test_context_summary_injected_and_ui_keeps_full_history(auth_client: TestClient):
+def test_context_summary_injected_and_ui_keeps_full_history(auth_client: TestClient, fake_llm):
     """ContextManager: answer path sees summary + recent turns; UI still has all messages."""
-    from app.models.models import Message
+    from app.core.llm import AnswerDelta
 
     db = SessionLocal()
     try:
@@ -271,32 +208,12 @@ def test_context_summary_injected_and_ui_keeps_full_history(auth_client: TestCli
 
     captured: dict = {}
 
-    def _capture_workflow(**kwargs):
-        captured["history"] = list(kwargs.get("history") or [])
-        captured["context"] = dict(kwargs.get("context") or {})
-        return {
-            "intent": "chat",
-            "forced": False,
-            "citations": [],
-            "thinking_steps": [],
-            "llm_messages": [
-                {
-                    "role": "system",
-                    "content": (kwargs.get("context") or {}).get("summary_block") or "",
-                },
-                *list(kwargs.get("history") or []),
-                {"role": "user", "content": kwargs.get("message") or ""},
-            ],
-            "schedule_card": None,
-            "artifact": None,
-            "direct_answer": "",
-            "pending_calendar": None,
-            "analysis_summary": None,
-        }
+    async def _capture(messages, *_args, **_kwargs):
+        captured["messages"] = list(messages)
+        yield AnswerDelta("主题是开会")
 
     with (
-        patch("app.api.chat._run_workflow_sync", side_effect=_capture_workflow),
-        patch("app.api.chat.stream_chat", side_effect=_fake_stream),
+        patch("app.core.llm.stream_chat", side_effect=_capture),
         patch("app.api.chat._refresh_context_isolated"),
         patch("app.api.chat._remember_turn_isolated"),
     ):
@@ -306,20 +223,21 @@ def test_context_summary_injected_and_ui_keeps_full_history(auth_client: TestCli
         )
 
     assert r.status_code == 200
-    assert "【会话摘要】" in (captured.get("context") or {}).get("summary_block", "")
-    hist = captured.get("history") or []
+    blob = json.dumps(captured.get("messages") or [], ensure_ascii=False)
+    assert "【会话摘要】" in blob
+    assert "助手第11轮" in blob
+    hist = [item for item in captured.get("messages") or [] if item.get("role") in {"user", "assistant"}]
     assert hist
-    assert hist[0]["role"] == "user"
-    assert len(hist) <= 20
-    assert len(hist) >= 2
+    assert any(item.get("role") == "user" for item in hist)
+    assert len(hist) <= 22
 
     ui = auth_client.get(f"/api/sessions/{sid}/messages")
     assert ui.status_code == 200
     assert len(ui.json()) >= 24
 
 
-def test_chat_sse_runs_real_workflow_with_fake_llm(auth_client: TestClient, fake_llm):
-    """``/chat`` SSE without mocking the workflow — LLM is faked at the seam."""
+def test_chat_sse_runs_real_loop_with_fake_llm(auth_client: TestClient, fake_llm):
+    """``/chat`` SSE without mocking the loop — LLM is faked at the seam."""
     sid = _seed_session_with_kb()
     r = auth_client.post("/api/chat", json={"session_id": sid, "message": "你好"})
     assert r.status_code == 200, r.text
@@ -331,8 +249,16 @@ def test_chat_sse_runs_real_workflow_with_fake_llm(auth_client: TestClient, fake
     assert "error" not in types
 
 
-if __name__ == "__main__":
-    test_agent_path_yields_early_progress()
-    test_plain_chat_still_goes_through_agent_path()
-    test_router_error_surfaces_as_sse_error()
-    print("ok")
+def test_chat_does_not_classify(auth_client: TestClient, fake_llm):
+    sid = _seed_session_with_kb()
+    called: list[int] = []
+
+    def boom(*_args, **_kwargs):
+        called.append(1)
+        raise AssertionError("classified")
+
+    with patch("app.agents.dispatch.classify_message", boom, create=True):
+        r = auth_client.post("/api/chat", json={"session_id": sid, "message": "你好"})
+    assert r.status_code == 200
+    assert called == []
+    assert "done" in [e["type"] for e in _parse_sse(r.text)]

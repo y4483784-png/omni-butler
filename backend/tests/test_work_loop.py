@@ -299,7 +299,10 @@ def test_assign_turn_does_not_invoke_or_publish():
     assert claim.call_count == 0
 
 
-def test_kb_answer_has_no_confirm_card(plain_client: TestClient):
+def test_kb_answer_has_no_confirm_card(plain_client: TestClient, fake_llm):
+    from app.core.llm import ModelTurn, ToolCallSpec
+    from app.tasks.job import set_executor
+
     class Chunk:
         filename = "方案.md"
         snippet = "流程"
@@ -307,27 +310,28 @@ def test_kb_answer_has_no_confirm_card(plain_client: TestClient):
         heading = ""
         page = None
 
-    def kb_assignment(*_args, **_kwargs):
-        return TurnAssignment.from_plan(_KB_PLAN, forced=False)
+    calls = {"n": 0}
 
-    async def one_token(*_args, **_kwargs):
-        yield AnswerDelta(_KB_TOKEN)
+    def executor(_messages, _tools):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ModelTurn("", "", (ToolCallSpec("call-a", "kb", "{}"),), "tool_calls")
+        return ModelTurn(_KB_TOKEN, "", (), "stop")
 
     claim = _forbid("publish_schedule_claim")
-    with (
-        patch("app.api.chat.assign_turn", kb_assignment),
-        patch("app.agents.tools.kb.retrieve", return_value=[Chunk()]),
-        patch("app.agents.workflow.complete_text", return_value=_KB_TOKEN),
-        patch("app.agents.harness.critique.complete_json_object", return_value=_GROUNDING_PASS),
-        patch("app.api.chat.stream_chat", side_effect=one_token),
-        patch("app.api.chat.publish_schedule_claim", claim),
-        patch("app.services.schedule_confirm.publish_schedule_claim", claim),
-        patch("app.api.chat.generate_session_title", return_value=""),
-    ):
-        response = plain_client.post(
-            "/api/chat",
-            json={"session_id": _session(_admin_id()), "message": "方案里的流程是什么"},
-        )
+    set_executor(executor)
+    try:
+        with (
+            patch("app.agents.tools.kb.retrieve", return_value=[Chunk()]),
+            patch("app.services.schedule_confirm.publish_schedule_claim", claim),
+            patch("app.api.chat.generate_session_title", return_value=""),
+        ):
+            response = plain_client.post(
+                "/api/chat",
+                json={"session_id": _session(_admin_id()), "message": "方案里的流程是什么"},
+            )
+    finally:
+        set_executor(None)
     assert response.status_code == 200
     assert '"type": "token"' in response.text
     assert _KB_TOKEN in response.text

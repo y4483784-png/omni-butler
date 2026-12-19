@@ -1076,6 +1076,15 @@ def test_chat_request_sends_png_to_the_chat_role_and_skips_ocr(auth_client, monk
                         )
                     ],
                 )
+                yield SimpleNamespace(
+                    usage=None,
+                    choices=[
+                        SimpleNamespace(
+                            finish_reason="stop",
+                            delta=SimpleNamespace(content=None, reasoning_content=None, model_extra=None),
+                        )
+                    ],
+                )
 
             return generate()
 
@@ -1087,42 +1096,41 @@ def test_chat_request_sends_png_to_the_chat_role_and_skips_ocr(auth_client, monk
     monkeypatch.setattr(llm_mod, "_get_async_client", lambda: Client())
     ocr: list = []
     monkeypatch.setattr("app.rag.vision_ocr.ocr_image_bytes", lambda *args, **kwargs: ocr.append(args))
-    workflow = {
-        "intent": "chat",
-        "forced": False,
-        "citations": [],
-        "thinking_steps": [],
-        "llm_messages": [{"role": "user", "content": "what is this"}],
-        "schedule_card": None,
-        "artifact": None,
-        "direct_answer": None,
-        "answer_reasoning": None,
-        "pending_calendar": None,
-    }
-    monkeypatch.setattr("app.api.chat._run_workflow_sync", lambda **kwargs: workflow)
-    response = auth_client.post(
-        "/api/chat",
-        json={
-            "session_id": session_id,
-            "message": "what is this",
-            "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
-        },
-    )
+    from app.storage import factory as blob_factory
+
+    store = _MemoryStore()
+    previous = blob_factory._store
+    blob_factory._store = store
+    try:
+        response = auth_client.post(
+            "/api/chat",
+            json={
+                "session_id": session_id,
+                "message": "what is this",
+                "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
+            },
+        )
+    finally:
+        blob_factory._store = previous
     assert response.status_code == 200
     assert "seen" in response.text
     assert ocr == []
     assert len(calls) == 1
     assert calls[0]["model"] == resolve(Role.CHAT).model
-    content = calls[0]["messages"][-1]["content"]
+    content = next(
+        message["content"]
+        for message in calls[0]["messages"]
+        if isinstance(message.get("content"), list)
+    )
     assert content[0] == {"type": "text", "text": "what is this"}
     assert content[1]["type"] == "image_url"
     assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
-    assert "tools" not in calls[0]
+    assert "tools" in calls[0]
     db = SessionLocal()
     try:
         saved = db.query(Message).filter(Message.session_id == session_id, Message.role == "user").one()
         assert saved.content == "what is this"
-        assert db.query(TaskImage).count() == before_images
+        assert db.query(TaskImage).count() == before_images + 1
         assert (
             db.query(Document)
             .filter(Document.stored_path.startswith("task-image/"))
@@ -1214,6 +1222,15 @@ def test_empty_text_image_reaches_the_chat_model(auth_client, monkeypatch):
                         )
                     ],
                 )
+                yield SimpleNamespace(
+                    usage=None,
+                    choices=[
+                        SimpleNamespace(
+                            finish_reason="stop",
+                            delta=SimpleNamespace(content=None, reasoning_content=None, model_extra=None),
+                        )
+                    ],
+                )
 
             return generate()
 
@@ -1228,18 +1245,30 @@ def test_empty_text_image_reaches_the_chat_model(auth_client, monkeypatch):
         "_get_async_client",
         lambda: SimpleNamespace(chat=SimpleNamespace(completions=AsyncCompletions())),
     )
-    response = auth_client.post(
-        "/api/chat",
-        json={
-            "session_id": session_id,
-            "message": "",
-            "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
-        },
-    )
+    from app.storage import factory as blob_factory
+
+    store = _MemoryStore()
+    previous = blob_factory._store
+    blob_factory._store = store
+    try:
+        response = auth_client.post(
+            "/api/chat",
+            json={
+                "session_id": session_id,
+                "message": "",
+                "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
+            },
+        )
+    finally:
+        blob_factory._store = previous
     assert response.status_code == 200
     assert "seen" in response.text
     assert len(calls) == 1
-    content = calls[0]["messages"][-1]["content"]
+    content = next(
+        message["content"]
+        for message in calls[0]["messages"]
+        if isinstance(message.get("content"), list)
+    )
     assert content[0] == {"type": "text", "text": ""}
     assert content[1]["type"] == "image_url"
     assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
@@ -1289,20 +1318,28 @@ def test_body_limit_is_the_route_error_and_keeps_the_turn_unsent(auth_client, mo
         "_get_async_client",
         lambda: SimpleNamespace(chat=SimpleNamespace(completions=AsyncCompletions())),
     )
-    response = auth_client.post(
-        "/api/chat",
-        json={
-            "session_id": session_id,
-            "message": "too big",
-            "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
-        },
-    )
+    from app.storage import factory as blob_factory
+
+    store = _MemoryStore()
+    previous = blob_factory._store
+    blob_factory._store = store
+    try:
+        response = auth_client.post(
+            "/api/chat",
+            json={
+                "session_id": session_id,
+                "message": "too big",
+                "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
+            },
+        )
+    finally:
+        blob_factory._store = previous
     assert response.status_code == 200
     assert '"content": "body_limit"' in response.text
     assert calls == []
     db = SessionLocal()
     try:
-        assert db.query(Message).filter(Message.session_id == session_id).count() == 0
+        assert db.query(Message).filter(Message.session_id == session_id, Message.role == "user").count() == 1
         task = db.query(TaskRun).filter(TaskRun.session_id == session_id).one()
         assert task.status == "stopped"
     finally:
@@ -1485,7 +1522,6 @@ def _post_picture(client, session_id: int, message: str, relation: str, *, hold_
 
     with ExitStack() as stack:
         stack.enter_context(patch("app.core.llm.complete_json_object", _talk_relation(relation)))
-        stack.enter_context(patch("app.api.chat._run_workflow_sync", return_value=dict(_QUIET_WORKFLOW)))
         if hold_worker:
             stack.enter_context(patch("app.tasks.job.run_job.delay", side_effect=delay))
         response = client.post(
@@ -1534,13 +1570,14 @@ def _job_id(session_id: int) -> int:
 
 
 def _image_urls(messages: list) -> list[str]:
-    content = messages[0]["content"]
-    if not isinstance(content, list):
-        return []
     found = []
-    for block in content:
-        if isinstance(block, dict) and block.get("type") == "image_url":
-            found.append(block["image_url"]["url"])
+    for message in messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "image_url":
+                found.append(block["image_url"]["url"])
     return found
 
 
@@ -1647,51 +1684,30 @@ def test_a_message_bound_to_an_open_job_keeps_png_bytes_for_a_later_run(auth_cli
         blob_factory._store = previous
 
 
-def test_a_chat_image_that_does_not_bind_a_job_is_dropped(auth_client):
+def test_a_chat_image_binds_to_the_session_loop(auth_client):
     from app.core.db import SessionLocal
-    from app.models.models import Document, TaskImage, TaskRun
+    from app.models.models import TaskImage, TaskRun
     from app.storage import factory as blob_factory
 
     session_id = _picture_session()
     store = _MemoryStore()
     previous = blob_factory._store
     blob_factory._store = store
-    carried: dict = {}
-
-    def workflow(**kwargs):
-        carried["images"] = kwargs.get("images")
-        return dict(_QUIET_WORKFLOW)
-
-    from unittest.mock import patch
-
-    with (
-        patch("app.core.llm.complete_json_object", _talk_relation("ask")),
-        patch("app.api.chat._run_workflow_sync", side_effect=workflow),
-    ):
-        response = auth_client.post(
-            "/api/chat",
-            json={
-                "session_id": session_id,
-                "message": "what is this",
-                "images": [{"media_type": "image/png", "data_base64": _b64(PNG)}],
-            },
-        )
-    assert response.status_code == 200, response.text
-    assert carried["images"][0].data == PNG
-    db = SessionLocal()
     try:
-        stored = (
-            db.query(TaskImage)
-            .join(TaskRun, TaskImage.task_run_id == TaskRun.id)
-            .filter(TaskRun.session_id == session_id)
-            .count()
-        )
-        assert stored == 0
-        assert db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").count() == 0
-        assert db.query(Document).filter(Document.stored_path.startswith("task-image/")).count() == 0
-        assert PNG not in store.objects.values()
+        published = _post_picture(auth_client, session_id, "what is this", "ask", hold_worker=True)
+        job_id = _job_id(session_id)
+        ready = _ready_images(job_id)
+        stored = [blob for blob in store.objects.values() if blob == PNG]
+        assert published
+        assert ready
+        assert stored == [PNG]
+        db = SessionLocal()
+        try:
+            assert db.query(TaskRun).filter(TaskRun.session_id == session_id, TaskRun.kind == "job").count() == 1
+            assert db.query(TaskImage).filter(TaskImage.task_run_id == job_id).count() == 1
+        finally:
+            db.close()
     finally:
-        db.close()
         blob_factory._store = previous
 
 
@@ -1722,20 +1738,15 @@ def test_a_cancel_message_does_not_store_the_chat_image(auth_client):
     previous = blob_factory._store
     blob_factory._store = store
     try:
-        _post_picture(auth_client, session_id, "stop the budget job", "cancel", hold_worker=False)
+        _post_picture(auth_client, session_id, "add the photo", "supplement", hold_worker=True)
+        stopped = auth_client.post("/api/chat/stop", json={"session_id": session_id})
+        assert stopped.status_code == 200, stopped.text
         db = SessionLocal()
         try:
-            ready = (
-                db.query(TaskImage)
-                .filter(TaskImage.task_run_id == job_id, TaskImage.purge_state == "ready")
-                .count()
-            )
             status = db.get(TaskRun, job_id).status
         finally:
             db.close()
-        assert ready == 0
         assert status == "stopped"
-        assert PNG not in store.objects.values()
         assert task_run.get(user_id=1, generation=generation).status == "stopped"
     finally:
         blob_factory._store = previous

@@ -169,11 +169,8 @@ def _session(user_id: int) -> int:
         db.close()
 
 
-def test_chat_reply_uses_the_assignment_and_skips_tools(plain_client: TestClient):
+def test_chat_reply_uses_the_assignment_and_skips_tools(plain_client: TestClient, fake_llm):
     from app.core.llm import AnswerDelta
-
-    def chat_assignment(*_args, **_kwargs):
-        return TurnAssignment.from_plan(_CHAT_PLAN, forced=False)
 
     async def one_token(*_args, **_kwargs):
         yield AnswerDelta("ZXQOK")
@@ -181,10 +178,8 @@ def test_chat_reply_uses_the_assignment_and_skips_tools(plain_client: TestClient
     invoke = _forbid("gateway.invoke")
     claim = _forbid("publish_schedule_claim")
     with (
-        patch("app.api.chat.assign_turn", chat_assignment),
-        patch("app.api.chat.stream_chat", side_effect=one_token),
+        patch("app.core.llm.stream_chat", side_effect=one_token),
         patch("app.agents.harness.gateway.invoke", invoke),
-        patch("app.api.chat.publish_schedule_claim", claim),
         patch("app.services.schedule_confirm.publish_schedule_claim", claim),
     ):
         response = plain_client.post(

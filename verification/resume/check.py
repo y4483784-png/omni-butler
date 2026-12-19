@@ -75,6 +75,11 @@ def anchors() -> None:
     require("def take(" in doorbell, "session_doorbell.py no longer has take")
     resume = read("backend/app/services/resume.py")
     require("claim_and_take" in resume, "dispatch_task no longer claims the doorbell")
+    chat = read("backend/app/api/chat.py")
+    require("if await request.is_disconnected():" in chat, "chat.py no longer watches SSE disconnect")
+    disconnect = chat[chat.find("if await request.is_disconnected():") :]
+    require("return" in disconnect[:80], "SSE disconnect no longer leaves the session loop running")
+    require("task_run.stop" not in disconnect[:80], "SSE disconnect still stops the session loop")
 
 
 FLAGS = {

@@ -1,73 +1,131 @@
 ---- MODULE Talk ----
 
-VARIABLES job1, job2, turn, asked, sawPlain, sawDisconnect, sawNamed, sawAmbiguous
-vars == <<job1, job2, turn, asked, sawPlain, sawDisconnect, sawNamed, sawAmbiguous>>
+CONSTANT breakFollowupMidStep, breakStopKeepsSteer
+
+VARIABLES loop, steer, followup, midStep, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep
+vars == <<loop, steer, followup, midStep, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
 
 Init ==
-    /\ job1 = "running"
-    /\ job2 = "running"
-    /\ turn = "absent"
-    /\ asked = FALSE
-    /\ sawPlain = FALSE
-    /\ sawDisconnect = FALSE
-    /\ sawNamed = FALSE
-    /\ sawAmbiguous = FALSE
+    /\ loop = "idle"
+    /\ steer = "none"
+    /\ followup = "none"
+    /\ midStep = FALSE
+    /\ stopped = FALSE
+    /\ sawSteer = FALSE
+    /\ sawFollowup = FALSE
+    /\ sawStop = FALSE
+    /\ followupDuringStep = FALSE
 
-OpenChoice == ~sawPlain /\ ~sawNamed /\ ~sawAmbiguous /\ turn = "absent"
+SendSteer ==
+    /\ ~stopped
+    /\ steer # "pending"
+    /\ steer' = "pending"
+    /\ loop' = IF loop = "idle" THEN "running" ELSE loop
+    /\ UNCHANGED <<followup, midStep, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
 
-BeginTurn ==
-    \/ /\ OpenChoice
-       /\ turn' = "running"
-       /\ sawPlain' = TRUE
-       /\ UNCHANGED <<job1, job2, asked, sawDisconnect, sawNamed, sawAmbiguous>>
-    \/ /\ ~OpenChoice
-       /\ UNCHANGED vars
+SendFollowup ==
+    /\ ~stopped
+    /\ followup # "pending"
+    /\ followup' = "pending"
+    /\ loop' = IF loop = "idle" THEN "running" ELSE loop
+    /\ UNCHANGED <<steer, midStep, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
 
-Disconnect ==
-    \/ /\ sawPlain /\ turn = "running" /\ ~sawDisconnect
-       /\ turn' = "stopped"
-       /\ sawDisconnect' = TRUE
-       /\ UNCHANGED <<job1, job2, asked, sawPlain, sawNamed, sawAmbiguous>>
-    \/ /\ ~(sawPlain /\ turn = "running" /\ ~sawDisconnect)
-       /\ UNCHANGED vars
+EnterStep ==
+    /\ loop = "running"
+    /\ ~midStep
+    /\ ~stopped
+    /\ midStep' = TRUE
+    /\ UNCHANGED <<loop, steer, followup, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
 
-FinishTurn ==
-    \/ /\ sawPlain /\ turn = "running"
-       /\ turn' = "completed"
-       /\ UNCHANGED <<job1, job2, asked, sawPlain, sawDisconnect, sawNamed, sawAmbiguous>>
-    \/ /\ ~(sawPlain /\ turn = "running")
-       /\ UNCHANGED vars
+TakeSteer ==
+    /\ loop = "running"
+    /\ midStep
+    /\ steer = "pending"
+    /\ ~stopped
+    /\ steer' = "consumed"
+    /\ sawSteer' = TRUE
+    /\ midStep' = FALSE
+    /\ UNCHANGED <<loop, followup, stopped, sawFollowup, sawStop, followupDuringStep>>
 
-NamedCancel ==
-    \/ /\ OpenChoice
-       /\ job1' = "stopped"
-       /\ turn' = "running"
-       /\ sawNamed' = TRUE
-       /\ UNCHANGED <<job2, asked, sawPlain, sawDisconnect, sawAmbiguous>>
-    \/ /\ ~OpenChoice
-       /\ UNCHANGED vars
+TakeFollowupMidStep ==
+    /\ breakFollowupMidStep
+    /\ loop = "running"
+    /\ midStep
+    /\ followup = "pending"
+    /\ steer # "pending"
+    /\ followup' = "consumed"
+    /\ sawFollowup' = TRUE
+    /\ followupDuringStep' = TRUE
+    /\ UNCHANGED <<loop, steer, midStep, stopped, sawSteer, sawStop>>
 
-AmbiguousCancel ==
-    \/ /\ OpenChoice
-       /\ asked' = TRUE
-       /\ turn' = "running"
-       /\ sawAmbiguous' = TRUE
-       /\ UNCHANGED <<job1, job2, sawPlain, sawDisconnect, sawNamed>>
-    \/ /\ ~OpenChoice
-       /\ UNCHANGED vars
+FinishStep ==
+    /\ loop = "running"
+    /\ midStep
+    /\ steer # "pending"
+    /\ midStep' = FALSE
+    /\ UNCHANGED <<loop, steer, followup, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
+
+TakeFollowupAtEnd ==
+    /\ loop = "running"
+    /\ ~midStep
+    /\ steer # "pending"
+    /\ followup = "pending"
+    /\ ~stopped
+    /\ followup' = "consumed"
+    /\ sawFollowup' = TRUE
+    /\ UNCHANGED <<loop, steer, midStep, stopped, sawSteer, sawStop, followupDuringStep>>
+
+Complete ==
+    /\ loop = "running"
+    /\ ~midStep
+    /\ steer # "pending"
+    /\ followup # "pending"
+    /\ ~stopped
+    /\ loop' = "idle"
+    /\ UNCHANGED <<steer, followup, midStep, stopped, sawSteer, sawFollowup, sawStop, followupDuringStep>>
+
+HardStop ==
+    /\ loop = "running"
+    /\ ~stopped
+    /\ stopped' = TRUE
+    /\ loop' = "stopped"
+    /\ sawStop' = TRUE
+    /\ steer' = IF steer = "pending" /\ ~breakStopKeepsSteer THEN "cancelled" ELSE steer
+    /\ UNCHANGED <<followup, midStep, sawSteer, sawFollowup, followupDuringStep>>
+
+Halt ==
+    /\ stopped
+    /\ UNCHANGED vars
 
 Next ==
-    \/ BeginTurn
-    \/ Disconnect
-    \/ FinishTurn
-    \/ NamedCancel
-    \/ AmbiguousCancel
+    \/ SendSteer
+    \/ SendFollowup
+    \/ EnterStep
+    \/ TakeSteer
+    \/ TakeFollowupMidStep
+    \/ FinishStep
+    \/ TakeFollowupAtEnd
+    \/ Complete
+    \/ HardStop
+    \/ Halt
 
 Spec == Init /\ [][Next]_vars
 
-JobSurvivesNewTurn == sawPlain => (job1 = "running" /\ job2 = "running")
-JobSurvivesDisconnect == sawDisconnect => (job1 = "running" /\ job2 = "running" /\ turn = "stopped")
-CancelStopsNamedJob == sawNamed => (job1 = "stopped" /\ job2 = "running")
-AmbiguousCancelAsks == sawAmbiguous => (asked /\ job1 = "running" /\ job2 = "running")
+TypeOK ==
+    /\ loop \in {"idle", "running", "stopped"}
+    /\ steer \in {"none", "pending", "consumed", "cancelled"}
+    /\ followup \in {"none", "pending", "consumed"}
+    /\ midStep \in BOOLEAN
+    /\ stopped \in BOOLEAN
+    /\ sawSteer \in BOOLEAN
+    /\ sawFollowup \in BOOLEAN
+    /\ sawStop \in BOOLEAN
+    /\ followupDuringStep \in BOOLEAN
+
+SteerTakenAtStepBoundary == steer = "consumed" => sawSteer
+
+FollowupOnlyWhenLoopWouldStop == ~followupDuringStep
+
+HardStopWithdrawsUnconsumedSteer == sawStop /\ steer # "consumed" => steer \in {"none", "cancelled"}
 
 ====

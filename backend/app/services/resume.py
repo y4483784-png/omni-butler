@@ -482,11 +482,10 @@ def enqueue_job(
 ) -> int:
     from app.services import task_run
 
-    turn = task_run.open_alongside(
+    turn = task_run.ensure_session_loop(
         db,
         user_id=int(user_id),
         session_id=int(session_id),
-        kind="job",
         goal=goal or "",
         web_constraint=web or "allow",
         web_constraint_message_id=message_id,

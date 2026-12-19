@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import collections
+import logging
 import random
 import re
 import time
@@ -17,6 +18,7 @@ _IS_SQLITE = settings.database_url.startswith("sqlite")
 _MIGRATE_URL = (settings.database_migrate_url or "").strip() or settings.database_url
 _ROLE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _LOCK_BACKOFF_S = (0.020, 0.050, 0.120)
+logger = logging.getLogger(__name__)
 
 
 def _sqlite_is_memory(url) -> bool:
@@ -236,6 +238,105 @@ def _sqlite_add_column_if_missing(table: str, column: str, coltype: str) -> None
         if column not in names:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}"))
             conn.commit()
+
+
+_LEGACY_LOOP_CLOSED = "旧任务已结束，请再发一次"
+_OPEN_LOOP_STATUSES = "('running', 'waiting_person', 'waiting_resource')"
+_TERMINAL_CALL_STATES = "('result', 'rejected', 'expired', 'cancelled', 'unknown')"
+
+
+def _table_present(conn, name: str) -> bool:
+    if conn.dialect.name == "sqlite":
+        row = conn.execute(
+            text("SELECT name FROM sqlite_master WHERE type = 'table' AND name = :name"),
+            {"name": name},
+        ).fetchone()
+        return row is not None
+    row = conn.execute(text("SELECT to_regclass(:name)"), {"name": name}).scalar()
+    return row is not None
+
+
+def close_extra_open_loops(conn) -> None:
+    """Keep the newest open job. Stop extras, cancel their calls, and leave a note."""
+    if not _table_present(conn, "task_runs"):
+        return
+    extras = conn.execute(
+        text(
+            "SELECT id, session_id FROM task_runs AS newer "
+            "WHERE kind = 'job' "
+            f"AND status IN {_OPEN_LOOP_STATUSES} "
+            "AND generation < ("
+            "SELECT MAX(older.generation) FROM task_runs AS older "
+            "WHERE older.session_id = newer.session_id "
+            "AND older.kind = 'job' "
+            f"AND older.status IN {_OPEN_LOOP_STATUSES}"
+            ")"
+        )
+    ).fetchall()
+    if not extras:
+        return
+    noted: set[int] = set()
+    can_cancel = _table_present(conn, "task_steps") and _table_present(conn, "tool_calls")
+    can_note = _table_present(conn, "messages")
+    for row_id, session_id in extras:
+        extra_id = int(row_id)
+        if can_cancel:
+            conn.execute(
+                text(
+                    "UPDATE tool_calls SET state = 'cancelled' "
+                    f"WHERE state NOT IN {_TERMINAL_CALL_STATES} "
+                    "AND task_step_id IN ("
+                    "SELECT id FROM task_steps WHERE task_run_id = :task_id"
+                    ")"
+                ),
+                {"task_id": extra_id},
+            )
+        conn.execute(
+            text(
+                "UPDATE task_runs SET status = 'stopped', exec_token = NULL, "
+                "hold_until = NULL, dispatch_token = NULL, dispatch_until = NULL "
+                "WHERE id = :id"
+            ),
+            {"id": extra_id},
+        )
+        session_key = int(session_id)
+        if can_note and session_key not in noted:
+            conn.execute(
+                text(
+                    "INSERT INTO messages (session_id, role, content, citations, schedule_card, artifact) "
+                    "VALUES (:session_id, 'assistant', :content, '', '', '')"
+                ),
+                {"session_id": session_key, "content": _LEGACY_LOOP_CLOSED},
+            )
+            noted.add(session_key)
+
+
+def _close_extra_open_loops() -> None:
+    """Keep the newest open job per session so the unique index can be created."""
+    target = engine if _IS_SQLITE else ddl_engine
+    try:
+        with target.connect() as conn:
+            close_extra_open_loops(conn)
+            conn.commit()
+    except Exception:
+        logger.exception("legacy open loops were not closed")
+
+
+def _ensure_one_open_loop_index() -> None:
+    """At most one open kind=job row per session."""
+    _close_extra_open_loops()
+    statement = (
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_task_runs_one_open_loop "
+        "ON task_runs (session_id) "
+        "WHERE kind = 'job' AND status IN ('running', 'waiting_person', 'waiting_resource')"
+    )
+    target = engine if _IS_SQLITE else ddl_engine
+    try:
+        with target.connect() as conn:
+            conn.execute(text(statement))
+            conn.commit()
+    except Exception:
+        logger.exception("one open loop index was not created")
 
 
 def _postgres_add_column_if_missing(table: str, column: str, coltype: str) -> None:
@@ -593,3 +694,4 @@ def init_db():
     _postgres_add_column_if_missing("tool_calls", "owner_token", "VARCHAR")
     _postgres_add_column_if_missing("tool_calls", "attempt", "INTEGER")
     _postgres_add_column_if_missing("tool_calls", "unresolved_at", "TIMESTAMP")
+    _ensure_one_open_loop_index()

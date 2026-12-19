@@ -51,10 +51,11 @@ def anchors() -> None:
     chat = CHAT.read_text(encoding="utf-8")
     for needle in ANCHORS:
         require(needle in writer, f"task_run.py no longer contains {needle}")
-    require("task_run.begin_turn" in chat, "chat.py no longer starts a turn")
-    require("task_run.wait_for_person" in chat, "chat.py no longer waits on a confirm card")
-    require("task_run.finish" in chat, "chat.py no longer finishes a turn")
-    require("task_run.stop(" in chat, "chat.py no longer records stop when the client leaves")
+    require("enqueue_steer(" in chat, "chat.py no longer writes a steer inbox row")
+    resume = (ROOT / "backend" / "app" / "services" / "resume.py").read_text(encoding="utf-8")
+    require("ensure_session_loop" in resume, "enqueue_job no longer reuses the session loop")
+    require("task_run.stop(" in chat, "chat.py no longer stops the session loop")
+    require("task_run.begin_turn" not in chat, "chat.py still starts a foreground turn")
 
 
 def write_cfg(directory: Path, break_completed_stop: bool) -> Path:

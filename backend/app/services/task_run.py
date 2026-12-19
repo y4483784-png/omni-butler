@@ -128,6 +128,10 @@ class UnownedSession(Exception):
     pass
 
 
+class OpenLoopExists(Exception):
+    """A session already has an open loop row."""
+
+
 def _to_turn(row: TaskRun, *, tools: tuple | None = None) -> Turn:
     if tools is None:
         parsed = json.loads(row.allowed_tools)
@@ -289,6 +293,14 @@ def _insert_running(
             ):
                 continue
             _apply_event(db, row, "stop")
+    if _stored_kind(kind) == "job":
+        open_loops = [
+            row
+            for row in rows
+            if row.session_id == session_id and row.kind == "job" and row.status in _OPEN
+        ]
+        if open_loops:
+            raise OpenLoopExists()
     generation = max((row.generation for row in rows), default=0) + 1
     from app.agents.harness.constitution import load_constitution
 
@@ -309,7 +321,13 @@ def _insert_running(
         continuation_due=False,
     )
     db.add(created)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if _stored_kind(kind) == "job" and "uq_task_runs_one_open_loop" in str(getattr(exc, "orig", exc)).lower():
+            raise OpenLoopExists() from exc
+        raise
     if created.kind == "job":
         from app.services.resume import publish_event
 
@@ -377,6 +395,64 @@ def open_alongside(
         session_id=session_id,
         stop_others=False,
         kind=kind,
+        goal=goal,
+        web_constraint=web_constraint,
+        web_constraint_message_id=web_constraint_message_id,
+    )
+
+
+_LEGACY_CLOSED = "旧任务已结束，请再发一次"
+
+
+def close_legacy_loops(db, *, user_id: int, session_id: int) -> Turn | None:
+    """Keep the newest open job. Stop the rest and leave a session note."""
+    rows = (
+        db.query(TaskRun)
+        .filter(
+            TaskRun.user_id == user_id,
+            TaskRun.session_id == session_id,
+            TaskRun.kind == "job",
+            TaskRun.status.in_(_OPEN),
+        )
+        .order_by(TaskRun.generation.asc())
+        .all()
+    )
+    if not rows:
+        return None
+    kept = rows[-1]
+    extras = rows[:-1]
+    if extras:
+        from app.models.models import Message
+        from app.services.loop_round import cancel_open_calls
+
+        for row in extras:
+            cancel_open_calls(db, user_id=user_id, generation=int(row.generation))
+            if row.status in _OPEN:
+                _apply_event(db, row, "stop")
+        db.add(Message(session_id=session_id, role="assistant", content=_LEGACY_CLOSED))
+    return _to_turn(kept)
+
+
+def ensure_session_loop(
+    db,
+    *,
+    user_id: int,
+    session_id: int,
+    goal: str = "",
+    web_constraint: str = "allow",
+    web_constraint_message_id: int | None = None,
+) -> Turn:
+    """Reuse the open session loop, or create one when none is open."""
+    begin_immediate(db)
+    kept = close_legacy_loops(db, user_id=user_id, session_id=session_id)
+    if kept is not None:
+        return kept
+    return _insert_running(
+        db,
+        user_id=user_id,
+        session_id=session_id,
+        stop_others=False,
+        kind="job",
         goal=goal,
         web_constraint=web_constraint,
         web_constraint_message_id=web_constraint_message_id,

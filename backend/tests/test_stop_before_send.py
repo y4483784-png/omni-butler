@@ -168,7 +168,7 @@ def _empty_workflow(**kwargs):
     }
 
 
-def test_late_chunk_stays_out_of_the_reply(plain_client: TestClient):
+def test_late_chunk_stays_out_of_the_reply(plain_client: TestClient, fake_llm):
     from app.core.llm import AnswerDelta
     from app.models.models import Message
 
@@ -191,10 +191,7 @@ def test_late_chunk_stays_out_of_the_reply(plain_client: TestClient):
         "direct_answer": None,
         "pending_calendar": None,
     }
-    with (
-        patch("app.api.chat._run_workflow_sync", return_value=streaming),
-        patch("app.api.chat.stream_chat", side_effect=fake_stream),
-    ):
+    with patch("app.core.llm.stream_chat", side_effect=fake_stream):
         response = plain_client.post(
             "/api/chat",
             json={"session_id": session_id, "message": "hello"},
@@ -239,11 +236,10 @@ def test_confirmed_event_remains_after_stop(plain_client: TestClient):
     finally:
         db.close()
 
-    with patch("app.api.chat._run_workflow_sync", side_effect=_empty_workflow):
-        response = plain_client.post(
-            "/api/chat",
-            json={"session_id": _session(user_id), "message": "你好"},
-        )
+    response = plain_client.post(
+        "/api/chat",
+        json={"session_id": _session(user_id), "message": "你好"},
+    )
 
     assert response.status_code == 200
     assert response.request.url.path == "/api/chat"
@@ -253,6 +249,8 @@ def test_confirmed_event_remains_after_stop(plain_client: TestClient):
         kept = db.get(CalendarEvent, event_id)
         assert kept is not None
         assert kept.title == "已确认的会"
+        db.delete(kept)
+        db.commit()
     finally:
         db.close()
 
@@ -291,7 +289,14 @@ def test_stopped_generation_writes_no_memory(plain_client: TestClient, monkeypat
     finally:
         db.close()
 
-    with patch("app.api.chat._run_workflow_sync", side_effect=_empty_workflow):
+    async def stop_midway(*_args, **_kwargs):
+        from app.core.llm import AnswerDelta
+
+        yield AnswerDelta("partial")
+        latest = task_run.list_for_user(user_id=user_id)[-1]
+        task_run.stop(user_id=latest.user_id, generation=latest.generation)
+
+    with patch("app.core.llm.stream_chat", side_effect=stop_midway):
         response = plain_client.post(
             "/api/chat",
             json={"session_id": session_id, "message": "请记住我喜欢用表格"},

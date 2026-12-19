@@ -226,9 +226,15 @@ def test_inverted_cursor_and_job_locks_deadlock_on_postgres(pg):
 
 
 def test_calendar_finish_and_a_new_job_commit_together(pg):
+    from app.models.models import Session as ChatSession
+
     Session = sessionmaker(bind=pg)
     db = Session()
     user_id, session_id, _job_id, event_id = _seed(db)
+    other = ChatSession(user_id=user_id, title="other")
+    db.add(other)
+    db.commit()
+    other_session_id = int(other.id)
     db.close()
     order: list[str] = []
 
@@ -276,7 +282,7 @@ def test_calendar_finish_and_a_new_job_commit_together(pg):
         owned = Session()
         try:
             waiter.append(_backend_pid(owned.connection()))
-            _insert_running(owned, user_id=user_id, session_id=session_id, kind="job", goal="second")
+            _insert_running(owned, user_id=user_id, session_id=other_session_id, kind="job", goal="second")
             owned.commit()
         except Exception as exc:
             errors.append(exc)

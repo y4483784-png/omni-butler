@@ -88,10 +88,10 @@ async def _fake_stream(*_args, **_kwargs):
     yield AnswerDelta("新")
 
 
-def test_regenerate_truncates_later_and_replaces_assistant(auth_client: TestClient):
+def test_regenerate_truncates_later_and_replaces_assistant(auth_client: TestClient, fake_llm):
     sid, a1_id, a2_id = _seed_turns()
 
-    with patch("app.api.chat.stream_chat", side_effect=_fake_stream):
+    with patch("app.core.llm.stream_chat", side_effect=_fake_stream):
         r = auth_client.post(
             "/api/chat",
             json={
