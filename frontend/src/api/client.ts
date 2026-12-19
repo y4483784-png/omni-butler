@@ -326,6 +326,15 @@ export interface DesktopDevice {
   created_at: string;
 }
 
+export async function stopChatJobs(sessionId: number): Promise<void> {
+  const response = await apiFetch("/api/chat/stop", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  if (!response.ok) throw new Error(await parseError(response, "停止失败"));
+}
+
 export async function acknowledgeUnknown(generation: number, callId: string): Promise<{ accepted: boolean }> {
   const r = await apiFetch("/api/chat/acknowledge", {
     method: "POST",

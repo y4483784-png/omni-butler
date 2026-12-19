@@ -3,10 +3,13 @@ import test from "node:test";
 
 import {
   IMAGE_READ_ERROR,
+  beginSend,
+  createComposer,
   draftAfterReject,
   keepSentPreviews,
   removeDraftImage,
   serverDraftError,
+  setComposerText,
   takeCompletedBatch,
   urlsReleasedWhenSent,
 } from "../src/composerImages.ts";
@@ -65,6 +68,16 @@ test("sent previews stay shown and a later sync keeps their urls", () => {
   );
   assert.equal(again[0].localImages[0].url, "blob:a");
   assert.equal(again[1].localImages[0].url, "blob:b");
+});
+
+test("busy send still claims when there is text or an image", () => {
+  const text = beginSend(setComposerText(createComposer(), "改成只要结论"), true);
+  assert.ok(text);
+  assert.equal(text.claim.text, "改成只要结论");
+  const image = beginSend({ ...createComposer(), pending: [{ id: "a", url: "blob:a", mediaType: "image/png", dataBase64: "aaa" }] }, true);
+  assert.ok(image);
+  assert.equal(image.claim.snapshot.length, 1);
+  assert.equal(beginSend(createComposer(), true), null);
 });
 
 test("the browser cap does not claim the server will accept 32MiB", () => {

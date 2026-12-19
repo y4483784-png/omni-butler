@@ -89,7 +89,7 @@ test("the app shell loads capabilities without a second theme", () => {
 });
 
 test("chat keeps the composer contract and gates the knowledge base", () => {
-  assert.match(chat, /beginSend\(composerRef\.current, busy \|\| creating\)/);
+  assert.match(chat, /beginSend\(composerRef\.current, creating\)/);
   assert.match(chat, /rejectSend\(composerRef\.current, started\.claim, result\.detail\)/);
   assert.match(chat, /setComposerText\(composerRef\.current, e\.target\.value\)/);
   assert.match(chat, /removeComposerImage\(composerRef\.current, id\)/);

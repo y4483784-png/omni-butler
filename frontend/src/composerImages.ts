@@ -226,7 +226,8 @@ export function beginSend(
   busy: boolean,
 ): { composer: Composer; claim: SendClaim; releaseUrls: string[] } | null {
   const text = composer.text.trim();
-  if (busy || (!text && composer.pending.length === 0)) return null;
+  void busy;
+  if (!text && composer.pending.length === 0) return null;
   const snapshot = composer.pending;
   const localImages = snapshot.map((item) => ({ mediaType: item.mediaType, url: item.url }));
   const next: Composer = {
