@@ -1,0 +1,36 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  login[打开登录页]
+  shell[进入三栏工作区]
+  rail[左侧留空机器人列]
+  list[保留会话列表]
+  chat[打开当前对话]
+  drawer[按需打开右侧抽屉]
+  poll[按会话顺序轮询]
+  notice[未聚焦时弹出通知]
+  hide[关窗后继续轮询]
+  settings[桌面设置可改开关]
+
+  narrow[窗口变窄后抽屉隐藏]
+  widen[窗口变宽后抽屉再显]
+  focus[窗口聚焦时不弹通知]
+  off[关闭通知后只留记录]
+  loginoff[开机启动默认关闭]
+  web[网页不显示桌面设置]
+
+  login --> shell
+  shell --> rail
+  rail --> list
+  list --> chat
+  chat --> poll
+  poll --> notice
+  notice --> hide
+  hide --> settings
+
+  chat --> drawer
+  drawer --> narrow
+  narrow --> widen
+  notice --> focus
+  notice --> off
+  settings --> loginoff
+  settings --> web

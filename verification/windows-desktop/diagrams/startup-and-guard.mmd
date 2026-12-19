@@ -1,0 +1,46 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  start[打开桌面程序]
+  lock[申请单实例锁]
+  ident[加载本机身份]
+  wait[显示启动等待窗]
+  launch[拉起本机后端]
+  health[等待健康检查]
+  worker[拉起工具工人]
+  main[打开主窗口]
+  hide[关窗缩到托盘]
+  exit[托盘点退出]
+  stop[停工人和后端]
+  kill[必要时结束进程树]
+
+  refuse[锁被占用则退出]
+  flag[重置标记轮换口令]
+  unpack[未打包用本机 Python]
+  slow[慢启动继续等待]
+  backoff[崩溃后短退避重拉]
+  giveup[失败三次停在错误页]
+  paused[撤销后工人暂停]
+  parent[父进程消失后自退]
+  restart[重启工人不带进程树]
+
+  start --> lock
+  lock --> ident
+  ident --> wait
+  wait --> launch
+  launch --> health
+  health --> worker
+  worker --> main
+  main --> hide
+  hide --> exit
+  exit --> stop
+  stop --> kill
+
+  lock --> refuse
+  ident --> flag
+  launch --> unpack
+  health --> slow
+  health --> backoff
+  backoff --> giveup
+  worker --> paused
+  worker --> restart
+  main --> parent

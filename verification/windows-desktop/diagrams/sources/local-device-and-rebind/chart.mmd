@@ -1,0 +1,50 @@
+---
+title: "本机设备与改绑"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Main
+    lg1: Aside
+    lg2: Ready
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  s0: 尚未登记本机设备
+  s1: 首次登录后设备可用
+  s2: 签名重建后设备恢复
+  s3: 过期或错误签名被拒绝
+  s4: 工作接口拒绝无包头请求
+  s5: 第二账号已改绑同一设备
+  s6: 本机设备已撤销
+  s7: 浏览器重建被拒绝
+  [*] --> s0
+  s0 --> s1: 首次登录自动建立设备
+  s0 --> s2: 桌面签名后重建本机设备
+  s0 --> s3: 过期签名被拒绝
+  s0 --> s4: 六个工作接口因缺包头拒绝
+  s1 --> s3: 过期签名被拒绝
+  s1 --> s5: 换账号登录后改绑并取消旧工单
+  s1 --> s6: 用户撤销本机设备
+  s2 --> s6: 用户撤销本机设备
+  s3 --> s2: 桌面签名后重建本机设备
+  s3 --> s4: 六个工作接口因缺包头拒绝
+  s4 --> s1: 首次登录自动建立设备
+  s4 --> s2: 桌面签名后重建本机设备
+  s3 --> s7: 用户撤销本机设备
+  s5 --> s3: 过期签名被拒绝
+  s5 --> s6: 用户撤销本机设备
+  s4 --> s3: 首次登录自动建立设备
+  s6 --> s2: 桌面签名后重建本机设备
+  s6 --> s7: 浏览器直接重建被拒绝 or 过期签名被拒绝
+  s6 --> s4: 六个工作接口因缺包头拒绝
+  s7 --> s2: 桌面签名后重建本机设备
+  s7 --> s4: 六个工作接口因缺包头拒绝
+  class s0 blue
+  class s1 teal
+  class s2 teal
+  class s3 orange
+  class s4 orange
+  class s5 teal
+  class s6 orange
+  class s7 orange

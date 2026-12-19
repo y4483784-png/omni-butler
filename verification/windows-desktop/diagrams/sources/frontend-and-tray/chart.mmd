@@ -1,0 +1,40 @@
+---
+title: "明亮三栏界面与托盘提醒"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: Main
+    lg1: Aside
+    lg2: Ready
+  }
+  class lg0 blue
+  class lg1 orange
+  class lg2 teal
+  s0: 登录页
+  s1: 三栏工作区#65292;左侧空列
+  s2: 顺序轮询后弹出托盘提醒
+  s3: 前台聚焦时不弹通知
+  s4: 开机启动已打开
+  s5: 右侧抽屉打开
+  s6: 窄于九百八十像素时抽屉隐藏
+  [*] --> s0
+  s0 --> s1: 登录后进入三栏工作区
+  s1 --> s2: 后台会话事件触发通知
+  s1 --> s3: 窗口聚焦时压住通知
+  s1 --> s4: 设置里打开开机启动
+  s1 --> s5: 打开右侧抽屉
+  s4 --> s2: 后台会话事件触发通知
+  s4 --> s3: 窗口聚焦时压住通知
+  s5 --> s6: 窗口变窄后抽屉隐藏
+  s5 --> s2: 后台会话事件触发通知
+  s5 --> s3: 窗口聚焦时压住通知
+  s5 --> s4: 设置里打开开机启动
+  s6 --> s5: 窗口变宽后抽屉再显示
+  s6 --> s2: 后台会话事件触发通知
+  s6 --> s3: 窗口聚焦时压住通知
+  s6 --> s4: 设置里打开开机启动
+  class s0 blue
+  class s1 teal
+  class s3 orange
+  class s5 teal
+  class s6 orange

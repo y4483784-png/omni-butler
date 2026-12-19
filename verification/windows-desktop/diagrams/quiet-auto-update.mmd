@@ -1,0 +1,42 @@
+%%{init: {"flowchart": {"wrappingWidth": 240, "htmlLabels": false, "nodeSpacing": 36, "rankSpacing": 40}}}%%
+flowchart TB
+  boot[安装版启动]
+  gate[检查安装通道标记]
+  check[稍后静默检查更新]
+  down[后台下载更新包]
+  sha[下载库核对校验值]
+  ready[更新包就绪]
+  busy[查看真实忙碌]
+  wait[确认卡最多等半小时]
+  away[确认用户已离开]
+  hold[拿到更新占用]
+  install[静默安装并重启]
+  reopen[藏窗则安静回托盘]
+
+  skip[无安装标记则跳过]
+  bad[校验失败不安装]
+  sse[被动监听不算忙碌]
+  here[仍在操作或有草稿]
+  expire[占用超过六十秒则放弃]
+  tries[静默已试满三次]
+  fallback[失败后改交互安装]
+
+  boot --> gate
+  gate --> check
+  check --> down
+  down --> sha
+  sha --> ready
+  ready --> busy
+  busy --> wait
+  wait --> away
+  away --> hold
+  hold --> install
+  install --> reopen
+
+  gate --> skip
+  sha --> bad
+  busy --> sse
+  away --> here
+  away --> tries
+  hold --> expire
+  install --> fallback
