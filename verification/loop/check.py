@@ -27,6 +27,8 @@ HELD = (
     "ContinuationDueSurvivesCrash",
     "OneProviderInvoke",
     "SavedResultBeforeModel",
+    "CancelledConfirmNeverExecutes",
+    "ExpiredConfirmNeverExecutes",
 )
 
 BREAKS = {
@@ -38,6 +40,8 @@ BREAKS = {
     "break_continuation": ("breakContinuation", "ContinuationDueSurvivesCrash"),
     "break_duplicate": ("breakDuplicate", "OneProviderInvoke"),
     "break_early_model": ("breakEarlyModel", "SavedResultBeforeModel"),
+    "break_cancel": ("breakCancel", "CancelledConfirmNeverExecutes"),
+    "break_expire": ("breakExpire", "ExpiredConfirmNeverExecutes"),
 }
 
 COVERAGE = {
@@ -409,6 +413,8 @@ def main() -> None:
     parser.add_argument("--break-continuation", action="store_true")
     parser.add_argument("--break-duplicate", action="store_true")
     parser.add_argument("--break-early-model", action="store_true")
+    parser.add_argument("--break-cancel", action="store_true")
+    parser.add_argument("--break-expire", action="store_true")
     parser.add_argument("--witness", choices=tuple(COVERAGE))
     args = parser.parse_args()
     flags = {name: bool(getattr(args, name.replace("-", "_"))) for name in BREAKS}

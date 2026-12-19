@@ -74,6 +74,8 @@ CONSTANT
   breakContinuation = FALSE
   breakDuplicate = FALSE
   breakEarlyModel = FALSE
+  breakCancel = FALSE
+  breakExpire = FALSE
 """
 
 
