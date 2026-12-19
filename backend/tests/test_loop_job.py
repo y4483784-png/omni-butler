@@ -174,7 +174,9 @@ def test_two_reads_are_shown_and_the_job_finishes():
     assert job.status == "completed"
     assert job.exec_token is None
     assert job.continuation_due is False
-    assert invoked == ["kb", "web"]
+    assert set(invoked) == {"kb", "web"}
+    assert invoked.count("kb") == 1
+    assert invoked.count("web") == 1
     assert _notes(session_id) == ["已开始：alpha", "saw kb", "saw web", "done"]
     assert current_key() is None
     second_tools = [item["function"]["name"] for item in seen[1][1]]
@@ -1300,3 +1302,244 @@ def test_stop_withdraws_unconsumed_steers(plain_client: TestClient):
         assert row.receipt == "withdrawn"
     finally:
         db.close()
+
+
+def test_two_delayed_reads_overlap_and_keep_ledger_rows():
+    import threading
+    import time
+
+    user_id, session_id = _pair()
+    answers = [
+        _turn(ToolCallSpec("call-a", "kb", '{"q":"a"}'), ToolCallSpec("call-b", "kb", '{"q":"b"}')),
+        _turn(content="done", finish="stop"),
+    ]
+    spans: dict[str, list[float]] = {}
+    lock = threading.Lock()
+    running_seen = threading.Event()
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    def fake_invoke(name, _ctx, args):
+        key = str((args or {}).get("q") or name)
+        start = time.perf_counter()
+        time.sleep(0.2)
+        end = time.perf_counter()
+        with lock:
+            spans[key] = [start, end]
+        return ToolResult(direct_answer=f"saw {name}")
+
+    def watch_running() -> None:
+        deadline = time.time() + 3
+        while time.time() < deadline:
+            db = SessionLocal()
+            try:
+                job = (
+                    db.query(TaskRun)
+                    .filter(TaskRun.session_id == session_id, TaskRun.kind == "job")
+                    .first()
+                )
+                if job is None:
+                    time.sleep(0.01)
+                    continue
+                step = (
+                    db.query(TaskStep)
+                    .filter(TaskStep.task_run_id == job.id)
+                    .order_by(TaskStep.seq.asc())
+                    .first()
+                )
+                if step is None:
+                    time.sleep(0.01)
+                    continue
+                rows = (
+                    db.query(ToolCall)
+                    .filter(ToolCall.task_step_id == step.id)
+                    .all()
+                )
+                if len(rows) == 2 and all(row.state == "running" for row in rows):
+                    running_seen.set()
+                    return
+            finally:
+                db.close()
+            time.sleep(0.01)
+
+    set_executor(executor)
+    watcher = threading.Thread(target=watch_running)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        started = time.perf_counter()
+        worker = threading.Thread(target=_deliver, args=(user_id, session_id, "alpha"))
+        worker.start()
+        watcher.start()
+        worker.join(timeout=5)
+        elapsed = time.perf_counter() - started
+        watcher.join(timeout=2)
+    job = _job(session_id)
+    rows = _calls(job.id)
+    assert [row.state for row in rows] == ["result", "result"]
+    assert [row.result for row in rows] == ["saw kb", "saw kb"]
+    assert running_seen.is_set()
+    assert spans["a"][0] < spans["b"][1] and spans["b"][0] < spans["a"][1]
+    serial = (spans["a"][1] - spans["a"][0]) + (spans["b"][1] - spans["b"][0])
+    parallel = max(spans["a"][1], spans["b"][1]) - min(spans["a"][0], spans["b"][0])
+    assert parallel < 0.75 * serial
+    assert elapsed < 2
+    assert _notes(session_id) == ["已开始：alpha", "saw kb", "saw kb", "done"]
+
+
+def test_delayed_kb_and_web_reads_overlap():
+    import threading
+    import time
+
+    user_id, session_id = _pair()
+    answers = [
+        _turn(ToolCallSpec("call-a", "kb", "{}"), ToolCallSpec("call-b", "web", "{}")),
+        _turn(content="done", finish="stop"),
+    ]
+    spans: dict[str, list[float]] = {}
+    lock = threading.Lock()
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    def fake_invoke(name, _ctx, _args):
+        start = time.perf_counter()
+        time.sleep(0.2)
+        end = time.perf_counter()
+        with lock:
+            spans[name] = [start, end]
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    assert set(spans) == {"kb", "web"}
+    assert spans["kb"][0] < spans["web"][1] and spans["web"][0] < spans["kb"][1]
+    serial = (spans["kb"][1] - spans["kb"][0]) + (spans["web"][1] - spans["web"][0])
+    parallel = max(spans["kb"][1], spans["web"][1]) - min(spans["kb"][0], spans["web"][0])
+    assert parallel < 0.75 * serial
+    rows = _calls(_job(session_id).id)
+    assert [row.state for row in rows] == ["result", "result"]
+    assert _notes(session_id) == ["已开始：alpha", "saw kb", "saw web", "done"]
+
+
+def test_exclusive_sandbox_does_not_overlap_a_parallel_read():
+    import threading
+    import time
+
+    user_id, session_id = _pair()
+    answers = [
+        _turn(ToolCallSpec("call-a", "kb", "{}"), ToolCallSpec("call-b", "sandbox", "{}")),
+        _turn(content="done", finish="stop"),
+    ]
+    spans: dict[str, list[float]] = {}
+    lock = threading.Lock()
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    def fake_invoke(name, _ctx, _args):
+        start = time.perf_counter()
+        time.sleep(0.15)
+        end = time.perf_counter()
+        with lock:
+            spans[name] = [start, end]
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    assert "kb" in spans and "sandbox" in spans
+    overlap = spans["kb"][0] < spans["sandbox"][1] and spans["sandbox"][0] < spans["kb"][1]
+    assert overlap is False
+
+
+def test_exclusive_calendar_create_does_not_overlap_a_parallel_read():
+    import time
+
+    user_id, session_id = _pair()
+    answers = [
+        _turn(
+            ToolCallSpec("call-a", "kb", "{}"),
+            ToolCallSpec(
+                "call-b",
+                "calendar",
+                '{"action":"create","title":"meet","start_at":"2031-01-01T10:00:00","end_at":"2031-01-01T11:00:00"}',
+            ),
+        ),
+        _turn(content="done", finish="stop"),
+    ]
+    invoked: list[str] = []
+    kb_span: list[float] = []
+
+    def executor(_messages, _tools):
+        if not answers:
+            return _turn(content="done", finish="stop")
+        return answers.pop(0)
+
+    def fake_invoke(name, _ctx, _args):
+        invoked.append(name)
+        start = time.perf_counter()
+        time.sleep(0.15)
+        kb_span.extend([start, time.perf_counter()])
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    assert invoked == ["kb"]
+    rows = {row.tool_call_id: row for row in _calls(_job(session_id).id)}
+    assert rows["call-a"].state == "result"
+    assert rows["call-b"].state == "awaiting_confirm"
+    assert kb_span
+
+
+def test_frozen_tool_order_matches_session_and_forbid_keeps_relative_order():
+    user_id, session_id = _pair()
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        first = job_tools(
+            constitution=load_constitution(),
+            web_constraint="allow",
+            db=db,
+            session_id=session_id,
+        )
+        db.commit()
+        session = db.get(ChatSession, session_id)
+        frozen = json.loads(session.tool_names)
+        second = job_tools(
+            constitution=load_constitution(),
+            web_constraint="allow",
+            db=db,
+            session_id=session_id,
+        )
+        assert [item["function"]["name"] for item in second] == frozen
+        assert [item["function"]["name"] for item in first] == frozen
+        forbidden = job_tools(
+            constitution=load_constitution(),
+            web_constraint="forbid",
+            db=db,
+            session_id=session_id,
+        )
+        names = [item["function"]["name"] for item in forbidden]
+        assert "web" not in names and "web_fetch" not in names
+        remaining = [name for name in frozen if name not in {"web", "web_fetch"}]
+        assert names == remaining
+        db.refresh(session)
+        assert json.loads(session.tool_names) == frozen
+    finally:
+        db.close()
+
+    seen: list[list] = []
+    answers = [_turn(content="done", finish="stop")]
+
+    def executor(_messages, tools):
+        seen.append(tools)
+        return answers.pop(0)
+
+    set_executor(executor)
+    _deliver(user_id, session_id, "alpha")
+    assert seen
+    assert all("toolsAdded" not in item and "toolsRemoved" not in item for item in seen[0])
+    assert [item["function"]["name"] for item in seen[0]] == frozen
+

@@ -319,6 +319,72 @@ def test_extract_event_history_clipped(monkeypatch):
         assert len(item["content"]) <= 300
 
 
+def test_stale_compaction_is_discarded_when_coverage_is_superseded(monkeypatch):
+    import threading
+    from uuid import uuid4
+
+    from app.agents.context.summary import compaction_handle
+    from app.core.db import SessionLocal, set_rls_context
+    from app.models.models import Session as ChatSession
+    from app.models.models import User
+
+    monkeypatch.setattr("app.agents.context.summary.settings.context_summary_enabled", True)
+    monkeypatch.setattr("app.agents.context.summary.settings.context_manager_enabled", True)
+    monkeypatch.setattr("app.agents.context.summary.settings.max_context_turns", 1)
+    monkeypatch.setattr("app.agents.context.summary.settings.context_summary_min_overflow_turns", 1)
+    monkeypatch.setattr("app.agents.context.summary.settings.context_compact_ratio", 0.85)
+    monkeypatch.setattr("app.agents.context.budget.settings.context_max_tokens", 1024)
+    monkeypatch.setattr("app.agents.context.budget.settings.context_reserve_ratio", 0.25)
+
+    started = {"n": 0}
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_summary(prev, overflow, **kwargs):
+        started["n"] += 1
+        entered.set()
+        release.wait(timeout=2)
+        return "后台摘要"
+
+    monkeypatch.setattr("app.agents.context.summary.summarize_incremental", slow_summary)
+
+    db = SessionLocal()
+    try:
+        user = User(external_id=f"compact-{uuid4().hex}", name="c", is_active=1, password_hash="")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        set_rls_context(db, int(user.id))
+        session = ChatSession(user_id=int(user.id), title="compact")
+        db.add(session)
+        db.commit()
+        db.refresh(session)
+        for i in range(1, 7):
+            db.add(
+                Message(
+                    session_id=int(session.id),
+                    role="user" if i % 2 else "assistant",
+                    content=("很长" * 40) + str(i),
+                )
+            )
+        db.commit()
+        handle = compaction_handle(int(session.id))
+        messages = [{"role": "user", "content": "很长" * 4000}]
+        handle.maybe_start(db, user_id=int(user.id), messages=messages)
+        assert entered.wait(timeout=2)
+        session.context_summary = "已有摘要"
+        session.context_summary_upto_message_id = 99
+        db.commit()
+        release.set()
+        handle.wait_for_pending(db)
+        db.refresh(session)
+        assert session.context_summary == "已有摘要"
+        assert int(session.context_summary_upto_message_id) == 99
+        assert started["n"] == 1
+    finally:
+        db.close()
+
+
 def test_clip_history_for_prompt_limits():
     hist = [{"role": "user", "content": "x" * 500} for _ in range(20)]
     out = clip_history_for_prompt(hist, max_msgs=8, max_chars=300)

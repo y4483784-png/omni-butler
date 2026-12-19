@@ -244,7 +244,7 @@ def require_save_before_execute(source: str) -> None:
     try:
         tree = ast.parse(source)
     except SyntaxError as exc:
-        fail_model(f"job.py did not parse: {exc}")
+        fail_model(f"job_body.py did not parse: {exc}")
     fn = _function(tree, "_drive_held")
     saves = [call.lineno for call in _calls(fn, "save_turn")]
     executes = [call.lineno for call in _calls(fn, "_one_pass")]
@@ -316,6 +316,13 @@ def require_pending_before_invoke(loop_source: str, job_source: str) -> None:
     require(reads, "_one_pass does not call begin_read")
     require(invokes, "_one_pass does not call _invoke")
     require(min(reads) < min(invokes), "begin_read is not before _invoke")
+    source = ast.get_source_segment(job_source, one) or ""
+    require("supports_parallel(" in source, "_one_pass does not classify parallel reads")
+    require("parallel_batch.append(" in source, "_one_pass does not collect pending parallel reads")
+    require("_flush_parallel_reads(" in source, "_one_pass does not run pending parallel reads together")
+    collect_at = source.find("parallel_batch.append(")
+    invoke_at = source.find("_invoke(")
+    require(collect_at != -1 and invoke_at != -1 and collect_at < invoke_at, "a serial persist can return while a parallel read is still pending")
 
 
 def anchors() -> None:

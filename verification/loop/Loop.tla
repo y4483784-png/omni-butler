@@ -6,18 +6,20 @@ CONSTANT
     breakDuplicate, breakEarlyModel, breakCancel, breakExpire, breakSecondLoop
 
 VARIABLES
-    constraint, step, stopped, saved, invoked, web, terminal,
+    constraint, step, stopped, saved, invoked, invoked2, web, terminal,
     nextModel, opened, write, confirms, due, crashed, enqueued,
-    callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed,
+    callId, callArgs, callPhase, callId2, callArgs2, callPhase2,
+    volatile, readResult, readResult2, preCrashed, resumed,
     closed, owner, activeLoops,
-    hlen, h1, h2, h3, h4, h5, h6, h7, h8
+    hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12
 
 vars == <<
-    constraint, step, stopped, saved, invoked, web, terminal,
+    constraint, step, stopped, saved, invoked, invoked2, web, terminal,
     nextModel, opened, write, confirms, due, crashed, enqueued,
-    callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed,
+    callId, callArgs, callPhase, callId2, callArgs2, callPhase2,
+    volatile, readResult, readResult2, preCrashed, resumed,
     closed, owner, activeLoops,
-    hlen, h1, h2, h3, h4, h5, h6, h7, h8
+    hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12
 >>
 
 Stamp(event, id, args, phase, vol, dueBit) ==
@@ -27,8 +29,8 @@ EmptyMark == Stamp("none", "", "", "none", 0, FALSE)
 
 MarkOK(mark) ==
     /\ mark.event \in {"none", "Save", "PreinvokeCrash", "Resume", "Invoke", "Deny", "Persist", "Model", "EarlyModel", "PostConfirmCrash", "Cancel", "Expire"}
-    /\ mark.id \in {"", "read"}
-    /\ mark.args \in {"", "kb"}
+    /\ mark.id \in {"", "read", "read2"}
+    /\ mark.args \in {"", "kb", "web"}
     /\ mark.phase \in {"none", "pending", "running", "result", "cancelled", "expired"}
     /\ mark.volatile \in 0..1
     /\ mark.due \in BOOLEAN
@@ -43,17 +45,30 @@ Push(stamp) ==
     /\ h6' = IF hlen = 5 THEN stamp ELSE h6
     /\ h7' = IF hlen = 6 THEN stamp ELSE h7
     /\ h8' = IF hlen = 7 THEN stamp ELSE h8
+    /\ h9' = IF hlen = 8 THEN stamp ELSE h9
+    /\ h10' = IF hlen = 9 THEN stamp ELSE h10
+    /\ h11' = IF hlen = 10 THEN stamp ELSE h11
+    /\ h12' = IF hlen = 11 THEN stamp ELSE h12
 
 preinvokeReady ==
     /\ step = 1
     /\ callPhase = "pending"
     /\ ~preCrashed
     /\ invoked = 0
+    /\ invoked2 = 0
+
+livePass == ~preCrashed \/ resumed
 
 invokeReady ==
     /\ step = 1
     /\ callPhase = "pending"
-    /\ (~preCrashed \/ resumed)
+    /\ livePass
+    /\ ~breakEarlyModel
+
+invokeReady2 ==
+    /\ step = 1
+    /\ callPhase2 = "pending"
+    /\ livePass
     /\ ~breakEarlyModel
 
 invokeOnce == invokeReady /\ ~breakDuplicate
@@ -67,8 +82,10 @@ invokeTwice ==
 webEffect ==
     IF constraint = "allow" THEN 1 ELSE IF breakForbid THEN 1 ELSE 0
 
-invokedEffect ==
+invokedEffect2 ==
     IF constraint = "allow" THEN 1 ELSE 0
+
+bothRead == readResult = 1 /\ readResult2 = 1
 
 Init ==
     /\ constraint \in {"allow", "forbid"}
@@ -76,6 +93,7 @@ Init ==
     /\ stopped = FALSE
     /\ saved = 0
     /\ invoked = 0
+    /\ invoked2 = 0
     /\ web = 0
     /\ terminal = 0
     /\ nextModel = 0
@@ -88,8 +106,12 @@ Init ==
     /\ callId = ""
     /\ callArgs = ""
     /\ callPhase = "none"
+    /\ callId2 = ""
+    /\ callArgs2 = ""
+    /\ callPhase2 = "none"
     /\ volatile = 1
     /\ readResult = 0
+    /\ readResult2 = 0
     /\ preCrashed = FALSE
     /\ resumed = FALSE
     /\ closed = "none"
@@ -104,6 +126,10 @@ Init ==
     /\ h6 = EmptyMark
     /\ h7 = EmptyMark
     /\ h8 = EmptyMark
+    /\ h9 = EmptyMark
+    /\ h10 = EmptyMark
+    /\ h11 = EmptyMark
+    /\ h12 = EmptyMark
 
 Save ==
     \/ /\ step = 0 /\ ~breakSave /\ ~breakStop
@@ -112,23 +138,26 @@ Save ==
        /\ callId' = "read"
        /\ callArgs' = "kb"
        /\ callPhase' = "pending"
+       /\ callId2' = "read2"
+       /\ callArgs2' = "web"
+       /\ callPhase2' = "pending"
        /\ activeLoops' = IF breakSecondLoop THEN 2 ELSE 1
        /\ Push(Stamp("Save", "read", "kb", "pending", volatile, due))
-       /\ UNCHANGED <<constraint, stopped, invoked, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, volatile, readResult, preCrashed, resumed, closed, owner>>
+       /\ UNCHANGED <<constraint, stopped, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, volatile, readResult, readResult2, preCrashed, resumed, closed, owner>>
     \/ /\ step = 0 /\ ~breakSave /\ ~breakStop
        /\ step' = 8
        /\ stopped' = TRUE
-       /\ UNCHANGED <<constraint, saved, invoked, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, saved, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
     \/ /\ step = 0 /\ breakSave /\ ~breakStop
        /\ step' = 8
        /\ invoked' = 1
-       /\ UNCHANGED <<constraint, stopped, saved, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
     \/ /\ step = 0 /\ breakStop
        /\ step' = 8
        /\ stopped' = TRUE
        /\ saved' = 2
        /\ invoked' = 1
-       /\ UNCHANGED <<constraint, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
     \/ /\ step # 0
        /\ UNCHANGED vars
 
@@ -137,7 +166,7 @@ CrashBeforeInvoke ==
        /\ preCrashed' = TRUE
        /\ volatile' = 0
        /\ Push(Stamp("PreinvokeCrash", callId, callArgs, "pending", 0, due))
-       /\ UNCHANGED <<constraint, step, stopped, saved, invoked, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, readResult, resumed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, step, stopped, saved, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, readResult, readResult2, resumed, closed, owner, activeLoops>>
     \/ /\ ~preinvokeReady
        /\ UNCHANGED vars
 
@@ -146,43 +175,63 @@ Resume ==
        /\ resumed' = TRUE
        /\ volatile' = 1
        /\ Push(Stamp("Resume", callId, callArgs, "pending", 1, due))
-       /\ UNCHANGED <<constraint, step, stopped, saved, invoked, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, readResult, preCrashed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, step, stopped, saved, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, readResult, readResult2, preCrashed, closed, owner, activeLoops>>
     \/ /\ ~(preCrashed /\ ~resumed /\ step = 1 /\ callPhase = "pending" /\ volatile = 0)
        /\ UNCHANGED vars
 
 Invoke ==
     \/ /\ invokeOnce
-       /\ invoked' = invokedEffect
-       /\ web' = webEffect
-       /\ callPhase' = "running"
-       /\ Push(Stamp(IF invokedEffect = 1 THEN "Invoke" ELSE "Deny", callId, callArgs, "running", volatile, due))
-       /\ UNCHANGED <<constraint, step, stopped, saved, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, closed, owner, activeLoops>>
-    \/ /\ invokeTwice
-       /\ invoked' = 2
-       /\ web' = 1
+       /\ invoked' = 1
        /\ callPhase' = "running"
        /\ Push(Stamp("Invoke", callId, callArgs, "running", volatile, due))
-       /\ UNCHANGED <<constraint, step, stopped, saved, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, step, stopped, saved, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ invokeTwice
+       /\ invoked' = 2
+       /\ callPhase' = "running"
+       /\ Push(Stamp("Invoke", callId, callArgs, "running", volatile, due))
+       /\ UNCHANGED <<constraint, step, stopped, saved, invoked2, web, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
     \/ /\ ~invokeOnce /\ ~invokeTwice
        /\ UNCHANGED vars
 
+Invoke2 ==
+    \/ /\ invokeReady2 /\ invoked2 = 0
+       /\ invoked2' = invokedEffect2
+       /\ web' = webEffect
+       /\ callPhase2' = "running"
+       /\ Push(Stamp(IF invokedEffect2 = 1 THEN "Invoke" ELSE "Deny", callId2, callArgs2, "running", volatile, due))
+       /\ UNCHANGED <<constraint, step, stopped, saved, invoked, terminal, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, volatile, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ ~(invokeReady2 /\ invoked2 = 0)
+       /\ UNCHANGED vars
+
 Persist ==
-    \/ /\ step = 1 /\ callPhase = "running" /\ ~breakResult
-       /\ step' = 2
-       /\ terminal' = 1
+    \/ /\ step = 1 /\ callPhase = "running" /\ readResult = 0 /\ ~breakResult
        /\ readResult' = 1
        /\ callPhase' = "result"
+       /\ step' = IF readResult2 = 1 THEN 2 ELSE 1
+       /\ terminal' = IF readResult2 = 1 THEN 1 ELSE terminal
        /\ Push(Stamp("Persist", callId, callArgs, "result", volatile, due))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, volatile, preCrashed, resumed, closed, owner, activeLoops>>
-    \/ /\ step = 1 /\ callPhase = "running" /\ breakResult
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ step = 1 /\ callPhase = "running" /\ readResult = 0 /\ breakResult
        /\ step' = 8
        /\ terminal' = 1
        /\ nextModel' = 1
        /\ readResult' = 1
+       /\ readResult2' = 1
        /\ callPhase' = "result"
        /\ Push(Stamp("Persist", callId, callArgs, "result", volatile, due))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, opened, write, confirms, due, crashed, enqueued, callId, callArgs, volatile, preCrashed, resumed, closed, owner, activeLoops>>
-    \/ /\ ~(step = 1 /\ callPhase = "running")
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ ~(step = 1 /\ callPhase = "running" /\ readResult = 0)
+       /\ UNCHANGED vars
+
+Persist2 ==
+    \/ /\ step = 1 /\ callPhase2 = "running" /\ readResult2 = 0 /\ ~breakResult
+       /\ readResult2' = 1
+       /\ callPhase2' = "result"
+       /\ step' = IF readResult = 1 THEN 2 ELSE 1
+       /\ terminal' = IF readResult = 1 THEN 1 ELSE terminal
+       /\ Push(Stamp("Persist", callId2, callArgs2, "result", volatile, due))
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, volatile, readResult, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ ~(step = 1 /\ callPhase2 = "running" /\ readResult2 = 0)
        /\ UNCHANGED vars
 
 RequestBeforeSavedResult ==
@@ -191,22 +240,22 @@ RequestBeforeSavedResult ==
        /\ nextModel' = 1
        /\ terminal' = 2
        /\ Push(Stamp("EarlyModel", callId, callArgs, callPhase, volatile, due))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
     \/ /\ ~(breakEarlyModel /\ preCrashed /\ resumed /\ step = 1 /\ callPhase = "pending" /\ readResult = 0)
        /\ UNCHANGED vars
 
 Open ==
-    \/ /\ step = 2 /\ ~breakWrite
+    \/ /\ step = 2 /\ bothRead /\ ~breakWrite
        /\ step' = 3
        /\ opened' = TRUE
        /\ closed' = "awaiting"
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, nextModel, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
-    \/ /\ step = 2 /\ breakWrite
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, nextModel, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
+    \/ /\ step = 2 /\ bothRead /\ breakWrite
        /\ step' = 8
        /\ opened' = TRUE
        /\ write' = 1
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, nextModel, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
-    \/ /\ step # 2
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, nextModel, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
+    \/ /\ ~(step = 2 /\ bothRead)
        /\ UNCHANGED vars
 
 Confirm ==
@@ -217,7 +266,7 @@ Confirm ==
        /\ terminal' = 2
        /\ due' = TRUE
        /\ closed' = "confirm"
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
     \/ /\ ~(step = 3 /\ closed = "awaiting")
        /\ UNCHANGED vars
 
@@ -229,7 +278,7 @@ CancelConfirm ==
        /\ due' = TRUE
        /\ callPhase' = "cancelled"
        /\ Push(Stamp("Cancel", callId, callArgs, "cancelled", volatile, TRUE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, write, confirms, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, write, confirms, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, owner, activeLoops>>
     \/ /\ step = 3 /\ closed = "awaiting" /\ breakCancel
        /\ step' = 9
        /\ closed' = "cancel"
@@ -239,7 +288,7 @@ CancelConfirm ==
        /\ confirms' = 1
        /\ callPhase' = "cancelled"
        /\ Push(Stamp("Cancel", callId, callArgs, "cancelled", volatile, TRUE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, owner, activeLoops>>
     \/ /\ ~(step = 3 /\ closed = "awaiting")
        /\ UNCHANGED vars
 
@@ -251,7 +300,7 @@ ExpireConfirm ==
        /\ due' = TRUE
        /\ callPhase' = "expired"
        /\ Push(Stamp("Expire", callId, callArgs, "expired", volatile, TRUE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, write, confirms, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, write, confirms, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, owner, activeLoops>>
     \/ /\ step = 3 /\ closed = "awaiting" /\ breakExpire
        /\ step' = 10
        /\ closed' = "expire"
@@ -261,7 +310,7 @@ ExpireConfirm ==
        /\ confirms' = 1
        /\ callPhase' = "expired"
        /\ Push(Stamp("Expire", callId, callArgs, "expired", volatile, TRUE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, nextModel, opened, crashed, enqueued, callId, callArgs, volatile, readResult, preCrashed, resumed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, nextModel, opened, crashed, enqueued, callId, callArgs, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, owner, activeLoops>>
     \/ /\ ~(step = 3 /\ closed = "awaiting")
        /\ UNCHANGED vars
 
@@ -269,17 +318,17 @@ ConfirmAgain ==
     \/ /\ step = 4
        /\ step' = 5
        /\ confirms' = 2
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, nextModel, opened, write, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, nextModel, opened, write, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, hlen, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, owner, activeLoops>>
     \/ /\ step # 4
        /\ UNCHANGED vars
 
 RequestAfterTools ==
-    \/ /\ step = 5 /\ terminal = 2
+    \/ /\ step = 5 /\ terminal = 2 /\ bothRead
        /\ step' = 6
        /\ nextModel' = 1
        /\ Push(Stamp("Model", callId, callArgs, callPhase, volatile, due))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, volatile, readResult, preCrashed, resumed, closed, owner, activeLoops>>
-    \/ /\ ~(step = 5 /\ terminal = 2)
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, opened, write, confirms, due, crashed, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, volatile, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
+    \/ /\ ~(step = 5 /\ terminal = 2 /\ bothRead)
        /\ UNCHANGED vars
 
 Crash ==
@@ -289,14 +338,14 @@ Crash ==
        /\ due' = TRUE
        /\ volatile' = 0
        /\ Push(Stamp("PostConfirmCrash", callId, callArgs, callPhase, 0, TRUE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, nextModel, opened, write, confirms, enqueued, callId, callArgs, callPhase, readResult, preCrashed, resumed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
     \/ /\ step = 6 /\ breakContinuation
        /\ step' = 7
        /\ crashed' = TRUE
        /\ due' = FALSE
        /\ volatile' = 0
        /\ Push(Stamp("PostConfirmCrash", callId, callArgs, callPhase, 0, FALSE))
-       /\ UNCHANGED <<constraint, stopped, saved, invoked, web, terminal, nextModel, opened, write, confirms, enqueued, callId, callArgs, callPhase, readResult, preCrashed, resumed, closed, owner, activeLoops>>
+       /\ UNCHANGED <<constraint, stopped, saved, invoked, invoked2, web, terminal, nextModel, opened, write, confirms, enqueued, callId, callArgs, callPhase, callId2, callArgs2, callPhase2, readResult, readResult2, preCrashed, resumed, closed, owner, activeLoops>>
     \/ /\ step # 6
        /\ UNCHANGED vars
 
@@ -305,7 +354,9 @@ Next ==
     \/ CrashBeforeInvoke
     \/ Resume
     \/ Invoke
+    \/ Invoke2
     \/ Persist
+    \/ Persist2
     \/ RequestBeforeSavedResult
     \/ Open
     \/ Confirm
@@ -323,6 +374,7 @@ TypeOK ==
     /\ stopped \in BOOLEAN
     /\ saved \in 0..2
     /\ invoked \in 0..2
+    /\ invoked2 \in 0..2
     /\ web \in 0..1
     /\ terminal \in 0..2
     /\ nextModel \in 0..1
@@ -335,18 +387,23 @@ TypeOK ==
     /\ callId \in {"", "read"}
     /\ callArgs \in {"", "kb"}
     /\ callPhase \in {"none", "pending", "running", "result", "cancelled", "expired"}
+    /\ callId2 \in {"", "read2"}
+    /\ callArgs2 \in {"", "web"}
+    /\ callPhase2 \in {"none", "pending", "running", "result"}
     /\ volatile \in 0..1
     /\ readResult \in 0..1
+    /\ readResult2 \in 0..1
     /\ preCrashed \in BOOLEAN
     /\ resumed \in BOOLEAN
     /\ closed \in {"none", "awaiting", "confirm", "cancel", "expire"}
     /\ owner = "session"
     /\ activeLoops \in 0..2
-    /\ hlen \in 0..8
+    /\ hlen \in 0..12
     /\ MarkOK(h1) /\ MarkOK(h2) /\ MarkOK(h3) /\ MarkOK(h4)
     /\ MarkOK(h5) /\ MarkOK(h6) /\ MarkOK(h7) /\ MarkOK(h8)
+    /\ MarkOK(h9) /\ MarkOK(h10) /\ MarkOK(h11) /\ MarkOK(h12)
 
-SaveBeforeExecute == invoked = 0 \/ saved = 2
+SaveBeforeExecute == (invoked = 0 /\ invoked2 = 0) \/ saved = 2
 
 ResultBeforeNextModel == nextModel = 0 \/ terminal = 2
 
@@ -356,13 +413,13 @@ WriteWaitsForClaim ==
 
 ForbidWebBlocksSearch == constraint = "forbid" => web = 0
 
-StoppedJobDoesNotExecute == stopped => invoked = 0 /\ nextModel = 0
+StoppedJobDoesNotExecute == stopped => invoked = 0 /\ invoked2 = 0 /\ nextModel = 0
 
 ContinuationDueSurvivesCrash == crashed => due /\ ~enqueued
 
-OneProviderInvoke == invoked <= 1
+OneProviderInvoke == invoked <= 1 /\ invoked2 <= 1
 
-SavedResultBeforeModel == nextModel = 0 \/ readResult = 1
+SavedResultBeforeModel == nextModel = 0 \/ (readResult = 1 /\ readResult2 = 1)
 
 CancelledConfirmNeverExecutes == closed = "cancel" => write = 0 /\ callPhase = "cancelled"
 
@@ -383,9 +440,6 @@ WitnessOrderedResume ==
         /\ h1.event = "Save"
         /\ h2.event = "PreinvokeCrash"
         /\ h3.event = "Resume"
-        /\ h4.event = "Invoke"
-        /\ h5.event = "Persist"
-        /\ h6.event = "Model"
         /\ h1.id = "read"
         /\ h1.args = "kb"
         /\ h1.phase = "pending"
@@ -397,14 +451,24 @@ WitnessOrderedResume ==
         /\ h3.args = h2.args
         /\ h3.phase = "pending"
         /\ h3.volatile = 1
-        /\ h4.id = h1.id
-        /\ h4.args = h1.args
-        /\ h4.phase = "running"
-        /\ h5.id = h1.id
-        /\ h5.phase = "result"
-        /\ h6.id = h1.id
+        /\ readResult = 1
+        /\ readResult2 = 1
+        /\ nextModel = 1
+        /\ \/ /\ h4.event = "Invoke" /\ h4.id = "read"
+           \/ /\ h4.event = "Invoke" /\ h4.id = "read2"
+           \/ /\ h4.event = "Deny" /\ h4.id = "read2"
     )
 
-WitnessPostConfirmCrash == ~(OrderedPair(h4, h5) \/ OrderedPair(h6, h7))
+WitnessPostConfirmCrash ==
+    ~(
+        \/ OrderedPair(h4, h5)
+        \/ OrderedPair(h5, h6)
+        \/ OrderedPair(h6, h7)
+        \/ OrderedPair(h7, h8)
+        \/ OrderedPair(h8, h9)
+        \/ OrderedPair(h9, h10)
+        \/ OrderedPair(h10, h11)
+        \/ OrderedPair(h11, h12)
+    )
 
 ====

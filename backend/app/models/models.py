@@ -44,6 +44,7 @@ class Session(Base):
     working_state = Column(Text, default="")  # JSON: evidence refs, last analysis, doc ids
     doorbell = Column(Boolean, nullable=False, default=False, server_default=false())
     loop_suspended_at = Column(DateTime, nullable=True)
+    tool_names = Column(Text, nullable=False, default="", server_default="")
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 

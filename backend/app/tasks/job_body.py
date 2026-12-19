@@ -442,6 +442,7 @@ def _drive_held(db, job: TaskRun, hold, pulse: "_HoldPulse") -> None:
             if action == "again":
                 continue
             if action == "model":
+                _maybe_start_step_compaction(db, job)
                 break
             return
 
@@ -707,11 +708,30 @@ def _request(db, job: TaskRun, hold, pulse: "_HoldPulse"):
         task_run_id=int(job.id),
         store=get_blob_store(),
     )
+    from app.agents.context.budget import TokenBudget, estimate_messages_tokens
+    from app.agents.context.summary import (
+        compaction_handle,
+        take_ready_compaction,
+        wait_for_pending_compaction,
+    )
+
+    take_ready_compaction(db, session_id=int(job.session_id))
     messages = _transcript(db, job, loaded.blocks if loaded.kind != "hidden" else ())
-    tools = job_tools(constitution=load_constitution(), web_constraint=job.web_constraint or "allow")
+    budget = TokenBudget.from_settings()
+    if budget.level(estimate_messages_tokens(messages)) in {"compact", "emergency"}:
+        if compaction_handle(int(job.session_id)).is_pending():
+            wait_for_pending_compaction(db, session_id=int(job.session_id))
+            db.refresh(job)
+            messages = _transcript(db, job, loaded.blocks if loaded.kind != "hidden" else ())
+    tools = job_tools(
+        constitution=load_constitution(),
+        web_constraint=job.web_constraint or "allow",
+        db=db,
+        session_id=int(job.session_id),
+    )
     messages, tools = _budget_request(db, job, messages, tools)
-    assert_body_within_limit(_build_job_request(resolve_executor(), messages, stream=False, tools=tools))
     db.commit()
+    assert_body_within_limit(_build_job_request(resolve_executor(), messages, stream=False, tools=tools))
     if pulse.lost():
         return None, None
     if _executor is not None:
@@ -1096,7 +1116,9 @@ def _lookup_armed(db, hold, row: ToolCall) -> str:
 
 
 def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: "_HoldPulse") -> str:
+    from app.agents.tools.registry import needs_confirm
     from app.services.loop_round import TERMINAL, CallState, Phase, begin_read, claim_call, observe_ready, open_cards, save_read_result
+    from app.services.tool_schedule import ParallelLock, supports_parallel
 
     begin_immediate(db)
     step = (
@@ -1110,6 +1132,8 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
         .order_by(ToolCall.position.asc())
         .all()
     )
+    lock = ParallelLock()
+    parallel_batch: list[ToolCall] = []
     for row in rows:
         if CallState(row.state) in TERMINAL:
             continue
@@ -1152,6 +1176,19 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
             continue
         if row.state not in {CallState.PENDING.value, CallState.RUNNING.value}:
             continue
+        if supports_parallel(
+            row.name,
+            arguments,
+            needs_confirm=needs_confirm(row.name, arguments),
+        ) and not _readonly_desktop(row.name, arguments):
+            parallel_batch.append(row)
+            continue
+        if parallel_batch:
+            flushed = _flush_parallel_reads(db, hold, job, pulse, lock, parallel_batch)
+            parallel_batch = []
+            if flushed != "ok":
+                return flushed
+            db.refresh(row)
         if is_stopped() or pulse.lost():
             return "leave"
         if _renew(db, hold) != 1:
@@ -1172,7 +1209,8 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
         if not mark_handoff(db, tool_call_pk=int(row.id)):
             return "leave"
         try:
-            result = _invoke(db, job, row)
+            with lock.write():
+                result = _invoke(db, job, row)
         except Exception as exc:
             if pulse.lost():
                 return "leave"
@@ -1188,6 +1226,16 @@ def _one_pass(db, hold, seq: int, job: TaskRun, drafts: dict[str, dict], pulse: 
             return _stored(db, hold, row.tool_call_id, result.deny_reason or "未执行", rejected=True)
         _store_citations(db, job, result)
         return _stored(db, hold, row.tool_call_id, _result_text(result), rejected=False)
+    if parallel_batch:
+        flushed = _flush_parallel_reads(db, hold, job, pulse, lock, parallel_batch)
+        if flushed != "ok":
+            return flushed
+        rows = (
+            db.query(ToolCall)
+            .filter(ToolCall.task_step_id == step.id)
+            .order_by(ToolCall.position.asc())
+            .all()
+        )
     pending_claims = [
         row
         for row in rows
@@ -1287,6 +1335,124 @@ def _invoke(db, job: TaskRun, row: ToolCall):
         ),
         _load(row.arguments),
     )
+
+
+def _maybe_start_step_compaction(db, job: TaskRun) -> None:
+    from app.agents.context.summary import maybe_start_compaction
+
+    messages = _transcript(db, job, ())
+    maybe_start_compaction(
+        db,
+        session_id=int(job.session_id),
+        user_id=int(job.user_id),
+        messages=messages,
+    )
+
+
+def _invoke_parallel_worker(user_id: int, job_id: int, call_pk: int, lock) -> object:
+    db = SessionLocal()
+    try:
+        set_rls_context(db, int(user_id))
+        job = db.get(TaskRun, int(job_id))
+        row = db.get(ToolCall, int(call_pk))
+        if job is None or row is None:
+            raise RuntimeError("parallel read lost its row")
+        with lock.read():
+            return _invoke(db, job, row)
+    finally:
+        db.close()
+
+
+def _flush_parallel_reads(db, hold, job: TaskRun, pulse: "_HoldPulse", lock, batch: list[ToolCall]) -> str:
+    return _run_parallel_reads(db, hold, job, pulse, lock, batch)
+
+
+def _run_parallel_reads(db, hold, job: TaskRun, pulse: "_HoldPulse", lock, batch: list[ToolCall]) -> str:
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.services.call_owner import mark_handoff
+    from app.services.loop_round import CallState, Phase, begin_read
+
+    ready: list[ToolCall] = []
+    for row in batch:
+        if is_stopped() or pulse.lost():
+            return "leave"
+        if _renew(db, hold) != 1:
+            return "leave"
+        db.refresh(row)
+        if row.state == CallState.RUNNING.value:
+            continue
+        outcome = begin_read(db, hold=hold, tool_call_id=row.tool_call_id)
+        if outcome == "stale":
+            return "leave"
+        if outcome == "busy":
+            continue
+        if outcome == "denied":
+            continue
+        if not mark_handoff(db, tool_call_pk=int(row.id)):
+            return "leave"
+        ready.append(row)
+    if not ready:
+        step = db.get(TaskStep, batch[0].task_step_id)
+        if step is not None:
+            db.refresh(step)
+            if step.phase == Phase.RESULTS_READY.value:
+                return "model"
+        if any((db.get(ToolCall, row.id) or row).state == CallState.RUNNING.value for row in batch):
+            return "leave"
+        return "again"
+    invoked: dict[int, object] = {}
+    errors: dict[int, BaseException] = {}
+    workers = max(1, len(ready))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {}
+        for row in ready:
+            ctx = contextvars.copy_context()
+            futures[int(row.id)] = pool.submit(
+                ctx.run,
+                _invoke_parallel_worker,
+                int(job.user_id),
+                int(job.id),
+                int(row.id),
+                lock,
+            )
+        for call_pk, future in futures.items():
+            try:
+                invoked[call_pk] = future.result()
+            except Exception as exc:
+                errors[call_pk] = exc
+    if pulse.lost():
+        return "leave"
+    ordered = sorted(ready, key=lambda item: int(item.position or 0))
+    last = "again"
+    for row in ordered:
+        db.refresh(row)
+        if int(row.id) in errors:
+            last = _stored(
+                db,
+                hold,
+                row.tool_call_id,
+                f"{type(errors[int(row.id)]).__name__}: {errors[int(row.id)]}",
+                rejected=True,
+            )
+            continue
+        result = invoked[int(row.id)]
+        card = result.schedule_card if isinstance(getattr(result, "schedule_card", None), dict) else None
+        if card is not None:
+            from app.services.schedule_confirm import schedule_card_needs_claim
+
+            if schedule_card_needs_claim(card):
+                last = "again"
+                continue
+        if getattr(result, "denied", False):
+            last = _stored(db, hold, row.tool_call_id, result.deny_reason or "未执行", rejected=True)
+            continue
+        _store_citations(db, job, result)
+        last = _stored(db, hold, row.tool_call_id, _result_text(result), rejected=False)
+    if last in {"model", "leave"}:
+        return last
+    return "ok"
 
 
 def _store_citations(db, job: TaskRun, result) -> None:
