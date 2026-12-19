@@ -37,8 +37,9 @@ T = TypeVar("T")
 _MISSING = {errno.ENOENT, errno.ENOTDIR}
 _queues: dict[str, "_Slot"] = {}
 _registration = threading.Lock()
-_claim_holds: dict[str, Callable[[], None]] = {}
+_claim_holds: dict[str, tuple[Callable[[], None], threading.Timer]] = {}
 _claim_lock = threading.Lock()
+_CLAIM_HOLD_TTL_SECONDS = 120.0
 
 
 class _Slot:
@@ -130,7 +131,9 @@ def with_file_mutation_queues(paths: Sequence[str], fn: Callable[[], T]) -> T:
         release()
 
 
-def hold_claim_mutation(token: str, path: str | None) -> None:
+def hold_claim_mutation(
+    token: str, path: str | None, ttl_seconds: float = _CLAIM_HOLD_TTL_SECONDS
+) -> None:
     key = str(token or "").strip()
     target = str(path or "").strip()
     if not key or not target:
@@ -139,11 +142,14 @@ def hold_claim_mutation(token: str, path: str | None) -> None:
         if key in _claim_holds:
             return
     release = acquire_file_mutation_queues([target])
+    timer = threading.Timer(ttl_seconds, release_claim_mutation, args=(key,))
+    timer.daemon = True
     with _claim_lock:
         if key in _claim_holds:
             release()
             return
-        _claim_holds[key] = release
+        _claim_holds[key] = (release, timer)
+    timer.start()
 
 
 def release_claim_mutation(token: str) -> None:
@@ -151,6 +157,9 @@ def release_claim_mutation(token: str) -> None:
     if not key:
         return
     with _claim_lock:
-        release = _claim_holds.pop(key, None)
-    if release is not None:
-        release()
+        held = _claim_holds.pop(key, None)
+    if held is None:
+        return
+    release, timer = held
+    timer.cancel()
+    release()

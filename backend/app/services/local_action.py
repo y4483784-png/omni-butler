@@ -433,9 +433,17 @@ def finish_package(
         raise LocalClosed(409, CONFIRM_DETAIL["mismatch"])
     if claim.status == "written":
         db.rollback()
+        if action in {"write_file", "patch"}:
+            from app.services.file_mutation_queue import release_claim_mutation
+
+            release_claim_mutation(key)
         return {"kind": "finished", "request_id": marker}
     if claim.status != "unknown":
         db.rollback()
+        if action in {"write_file", "patch"}:
+            from app.services.file_mutation_queue import release_claim_mutation
+
+            release_claim_mutation(key)
         raise LocalClosed(409, CONFIRM_DETAIL["closed"])
     claim.result_text = bound_tool_result(tool_result)
     finish_confirm(db, key)
