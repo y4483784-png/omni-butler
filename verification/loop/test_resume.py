@@ -212,7 +212,7 @@ class LoopResumeTests(unittest.TestCase):
 
     def test_true_invoke_invariant_does_not_count_as_a_break(self) -> None:
         spec = SPEC.read_text(encoding="utf-8")
-        mutated = spec.replace("OneProviderInvoke == invoked <= 1", "OneProviderInvoke == TRUE", 1)
+        mutated = spec.replace("OneProviderInvoke == invoked <= 1 /\\ invoked2 <= 1", "OneProviderInvoke == TRUE", 1)
         self.assertNotEqual(mutated, spec)
         cfg = HELD_CFG + "INVARIANT OneProviderInvoke\n"
         cfg = cfg.replace("breakDuplicate = FALSE", "breakDuplicate = TRUE", 1)
@@ -232,7 +232,8 @@ class LoopResumeTests(unittest.TestCase):
     /\\ step = 1
     /\\ callPhase = "pending"
     /\\ ~preCrashed
-    /\\ invoked = 0""",
+    /\\ invoked = 0
+    /\\ invoked2 = 0""",
             "preinvokeReady == FALSE",
             1,
         )

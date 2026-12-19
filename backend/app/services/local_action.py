@@ -370,13 +370,19 @@ def commit_package(
     if armed != request_id or stored is None or stored.device_id != device_id:
         raise LocalClosed(409, CONFIRM_DETAIL["unknown"])
     task_run_id, tool_call_id = _bound_call(db, key)
+    stored_arguments = _stored_arguments(stored)
+    if action in {"write_file", "patch"}:
+        from app.services.file_mutation_queue import hold_claim_mutation
+
+        path = stored_arguments.get("path") if isinstance(stored_arguments, dict) else None
+        hold_claim_mutation(key, None if path is None else str(path))
     return _package_license(
         "armed",
         armed,
         action,
         device_id,
         label,
-        _stored_arguments(stored),
+        stored_arguments,
         task_run_id,
         tool_call_id,
     )
@@ -434,6 +440,10 @@ def finish_package(
     claim.result_text = bound_tool_result(tool_result)
     finish_confirm(db, key)
     _resume_same_job(db, user_id=user_id, token=key, request_id=marker)
+    if action in {"write_file", "patch"}:
+        from app.services.file_mutation_queue import release_claim_mutation
+
+        release_claim_mutation(key)
     return {"kind": "finished", "request_id": marker}
 
 

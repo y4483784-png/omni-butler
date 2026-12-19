@@ -231,7 +231,18 @@ def stored_reasoning(step: TaskStep) -> str:
     return step.reasoning_content or ""
 
 
-def job_tools(*, constitution: dict, web_constraint: str) -> list[dict]:
+# MIT License
+# Copyright (c) 2025 Nous Research
+# Portions derived from Hermes agent/tool_snapshot.py
+# persist_agent_tool_names and preserve_prefix
+# commit 45b4acabd014fb2f57db0a4d14857d809522617e
+def job_tools(
+    *,
+    constitution: dict,
+    web_constraint: str,
+    db: Session | None = None,
+    session_id: int | None = None,
+) -> list[dict]:
     from app.agents.tools.registry import bridge_tool_defs, model_rows
 
     del constitution
@@ -248,7 +259,63 @@ def job_tools(*, constitution: dict, web_constraint: str) -> list[dict]:
             }
         )
     listed.extend(bridge_tool_defs())
-    return listed
+    if db is None or session_id is None:
+        return listed
+    return _freeze_session_tools(db, int(session_id), listed)
+
+
+def _tool_def_name(item: dict) -> str:
+    function = item.get("function") if isinstance(item, dict) else None
+    if not isinstance(function, dict):
+        return ""
+    return str(function.get("name") or "")
+
+
+def _freeze_session_tools(db: Session, session_id: int, listed: list[dict]) -> list[dict]:
+    # MIT License. Copyright (c) 2025 Nous Research.
+    # Portions derived from Hermes agent/tool_snapshot.py
+    # persist_agent_tool_names and preserve_prefix
+    # commit 45b4acabd014fb2f57db0a4d14857d809522617e
+    from app.models.models import Session as ChatSession
+
+    row = db.get(ChatSession, int(session_id))
+    if row is None:
+        return listed
+    current_names = [_tool_def_name(item) for item in listed if _tool_def_name(item)]
+    by_name = {_tool_def_name(item): item for item in listed if _tool_def_name(item)}
+    raw = str(getattr(row, "tool_names", "") or "").strip()
+    frozen: list[str] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = []
+        if isinstance(parsed, list):
+            frozen = [str(name) for name in parsed if str(name)]
+    if not frozen:
+        row.tool_names = json.dumps(current_names, ensure_ascii=False)
+        db.flush()
+        return listed
+    ordered: list[dict] = []
+    seen: set[str] = set()
+    for name in frozen:
+        item = by_name.get(name)
+        if item is None or name in seen:
+            continue
+        ordered.append(item)
+        seen.add(name)
+    appended = False
+    for name in current_names:
+        if name in seen:
+            continue
+        ordered.append(by_name[name])
+        seen.add(name)
+        frozen.append(name)
+        appended = True
+    if appended:
+        row.tool_names = json.dumps(frozen, ensure_ascii=False)
+        db.flush()
+    return ordered
 
 
 def claim_call(name: str, arguments: dict | None) -> bool:
