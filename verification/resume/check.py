@@ -26,6 +26,11 @@ HELD = (
     "CommitOrderedCursor",
 )
 
+BELL_HELD = (
+    "TypeOK",
+    "DoorbellAccounted",
+)
+
 
 def fail_model(message: str) -> NoReturn:
     print(f"modeling error: {message}", file=sys.stderr)
@@ -64,6 +69,12 @@ def anchors() -> None:
     snapshot = between(resume, "def read_snapshot(", "def events_after(")
     require('"cursor": published_seq' in snapshot, "jobs cursor is not published_seq")
     require("max(" not in snapshot, "jobs cursor uses a max id")
+    doorbell = read("backend/app/services/session_doorbell.py")
+    require("def ring(" in doorbell, "session_doorbell.py no longer has ring")
+    require("def claim_and_take(" in doorbell, "session_doorbell.py no longer has claim_and_take")
+    require("def take(" in doorbell, "session_doorbell.py no longer has take")
+    resume = read("backend/app/services/resume.py")
+    require("claim_and_take" in resume, "dispatch_task no longer claims the doorbell")
 
 
 FLAGS = {
@@ -76,6 +87,7 @@ FLAGS = {
     "--allow-stale": ("allowStale", "StaleEpochDropped"),
     "--allow-dirty": ("allowDirty", "CommitOrderedCursor"),
     "--drop-recover": ("allowRecover", "LiveRecovery"),
+    "--drop-rering": ("allowDropRering", "DoorbellAccounted"),
 }
 
 CONSTANTS = (
@@ -88,10 +100,11 @@ CONSTANTS = (
     "allowStale",
     "allowDirty",
     "allowRecover",
+    "allowDropRering",
 )
 
 
-def write_cfg(directory: Path, broken: str | None) -> Path:
+def write_cfg(directory: Path, broken: str | None, spec: str) -> Path:
     values = {name: "FALSE" for name in CONSTANTS}
     values["allowRecover"] = "TRUE"
     if broken is not None:
@@ -100,14 +113,46 @@ def write_cfg(directory: Path, broken: str | None) -> Path:
     lines = ["CONSTANTS"]
     for name in CONSTANTS:
         lines.append(f"{name} = {values[name]}")
-    lines.append("SPECIFICATION Spec")
-    for name in HELD:
+    lines.append(f"SPECIFICATION {spec}")
+    held = BELL_HELD if spec == "BellSpec" else HELD
+    for name in held:
         lines.append(f"INVARIANT {name}")
-    lines.append("PROPERTY LiveRecovery")
+    if spec == "BellSpec":
+        lines.append("PROPERTY RingingUnclaimedEventuallyDispatches")
+        lines.append("PROPERTY ReringDuringDrainIsNeverLost")
+        lines.append("CHECK_DEADLOCK FALSE")
+    else:
+        lines.append("PROPERTY LiveRecovery")
     lines.append("")
     path = directory / "Resume.cfg"
     path.write_text("\n".join(lines), encoding="utf-8")
     return path
+
+
+def run_tlc_once(meta: Path, broken: str | None, spec: str) -> subprocess.CompletedProcess[str]:
+    cfg = write_cfg(meta, broken, spec)
+    return subprocess.run(
+        [
+            "java",
+            "-XX:+UseParallelGC",
+            "-cp",
+            str(jar_path()),
+            "tlc2.TLC",
+            "-workers",
+            "1",
+            "-nowarning",
+            "-config",
+            str(cfg),
+            "-metadir",
+            str(meta / spec),
+            "Resume.tla",
+        ],
+        cwd=meta,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
 
 
 def run_tlc(broken: str | None) -> subprocess.CompletedProcess[str]:
@@ -116,28 +161,20 @@ def run_tlc(broken: str | None) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory(prefix="resume-tlc-") as tmp:
         meta = Path(tmp)
         shutil.copy(SPEC_DIR / "Resume.tla", meta / "Resume.tla")
-        cfg = write_cfg(meta, broken)
-        return subprocess.run(
-            [
-                "java",
-                "-XX:+UseParallelGC",
-                "-cp",
-                str(jar_path()),
-                "tlc2.TLC",
-                "-workers",
-                "1",
-                "-nowarning",
-                "-config",
-                str(cfg),
-                "-metadir",
-                str(meta),
-                "Resume.tla",
-            ],
-            cwd=meta,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            check=False,
+        specs = ("BellSpec",) if broken == "--drop-rering" else ("JobSpec", "BellSpec")
+        outputs: list[str] = []
+        last: subprocess.CompletedProcess[str] | None = None
+        for spec in specs:
+            last = run_tlc_once(meta, broken, spec)
+            outputs.append(f"{last.stdout}\n{last.stderr}")
+            if last.returncode != 0 and "No error has been found" not in outputs[-1]:
+                break
+        assert last is not None
+        return subprocess.CompletedProcess(
+            last.args,
+            last.returncode,
+            "\n".join(outputs),
+            "",
         )
 
 
@@ -147,6 +184,10 @@ def violated_names(output: str) -> list[str]:
     found = re.findall(r"Invariant (\w+) is violated", output)
     if re.search(r"Temporal property LiveRecovery was violated", output):
         found.append("LiveRecovery")
+    if re.search(r"Temporal property RingingUnclaimedEventuallyDispatches was violated", output):
+        found.append("RingingUnclaimedEventuallyDispatches")
+    if re.search(r"Temporal property ReringDuringDrainIsNeverLost was violated", output):
+        found.append("ReringDuringDrainIsNeverLost")
     return found
 
 
@@ -173,7 +214,11 @@ def main() -> None:
             print(output)
             print("violated: " + ", ".join(names))
             raise SystemExit(1)
-        print("Resume holds " + ", ".join(HELD) + " and LiveRecovery.")
+        print(
+            "Resume holds "
+            + ", ".join(HELD)
+            + " and LiveRecovery, RingingUnclaimedEventuallyDispatches, ReringDuringDrainIsNeverLost."
+        )
         raise SystemExit(0)
     expected = FLAGS[broken][1]
     if expected not in names:
