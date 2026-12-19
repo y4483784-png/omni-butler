@@ -322,6 +322,35 @@ def test_a_job_stream_ends_after_the_tool_deltas(monkeypatch):
     assert "temperature" not in calls[0]
 
 
+def test_a_job_stream_keeps_length_and_the_partial_tool_delta(monkeypatch):
+    _clear_executor(monkeypatch)
+    monkeypatch.setenv("EXECUTOR_THINKING", "off")
+    _install_async(
+        monkeypatch,
+        [[
+            _Chunk(_Delta(content="looking")),
+            _Chunk(_Delta(tool_calls=[_ToolPiece(0, "call-a", "kb", "{")]), finish_reason="length"),
+        ]],
+    )
+
+    async def collect():
+        return [
+            item
+            async for item in stream_chat(
+                [{"role": "user", "content": "goal"}],
+                role=Role.CHAT,
+                tools=_TOOLS,
+                job=True,
+            )
+        ]
+
+    assert asyncio.run(collect()) == [
+        AnswerDelta("looking"),
+        ToolCallDelta(0, "call-a", "kb", "{"),
+        ToolRoundEnd("length"),
+    ]
+
+
 def test_ordinary_chat_still_refuses_tools(monkeypatch):
     calls = _install_sync(monkeypatch, [])
     with pytest.raises(ToolsRefused):

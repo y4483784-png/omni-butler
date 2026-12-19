@@ -919,3 +919,96 @@ def test_job_tools_names_match_the_provider_pattern():
         assert [name for name in names if _PROVIDER_NAME.fullmatch(name) is None] == []
         for name in required:
             assert name in names
+
+
+def test_length_finish_does_not_invoke_truncated_calls():
+    user_id, session_id = _pair()
+    invoked: list[str] = []
+    answers = [
+        ModelTurn("looking", "", (ToolCallSpec("call-a", "kb", "{}"),), "length"),
+        _turn(content="resent", finish="stop"),
+    ]
+
+    def executor(_messages, _tools):
+        return answers.pop(0)
+
+    def fake_invoke(name, _ctx, _args):
+        invoked.append(name)
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    job = _job(session_id)
+    rows = _calls(job.id)
+    assert invoked == []
+    assert [(row.tool_call_id, row.state, row.result) for row in rows] == [
+        ("call-a", "rejected", "输出达到长度上限，参数可能不完整，需要重发。")
+    ]
+    assert job.status == "completed"
+
+
+def test_step_fourteen_asks_to_wrap_up_and_step_fifteen_closes():
+    user_id, session_id = _pair()
+    seen: list[tuple[list, list]] = []
+
+    def executor(messages, tools):
+        seen.append((messages, tools))
+        if len(seen) >= 15:
+            return _turn(content="budget done", finish="stop")
+        return _turn(ToolCallSpec(f"call-{len(seen)}", "kb", "{}"))
+
+    def fake_invoke(name, _ctx, _args):
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    job = _job(session_id)
+    assert job.status == "completed"
+    assert len(seen) == 15
+    assert any("步数即将用尽" in str(message.get("content")) for message in seen[13][0])
+    assert seen[13][1]
+    assert seen[14][1] == []
+    assert any("工具步数已用尽" in str(message.get("content")) for message in seen[14][0])
+    assert "budget done" in _notes(session_id)
+
+
+def test_a_tool_call_after_the_budget_is_rejected_and_the_job_still_ends():
+    user_id, session_id = _pair()
+    invoked: list[str] = []
+    seen = 0
+
+    def executor(_messages, tools):
+        nonlocal seen
+        seen += 1
+        return _turn(ToolCallSpec(f"call-{seen}", "kb", "{}"))
+
+    def fake_invoke(name, _ctx, _args):
+        invoked.append(name)
+        return ToolResult(direct_answer=f"saw {name}")
+
+    set_executor(executor)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "alpha")
+    job = _job(session_id)
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ToolCall)
+            .join(TaskStep, ToolCall.task_step_id == TaskStep.id)
+            .filter(TaskStep.task_run_id == job.id)
+            .order_by(TaskStep.seq.asc(), ToolCall.position.asc())
+            .all()
+        )
+        rejected = [(row.tool_call_id, row.state, row.result) for row in rows if row.state == "rejected"]
+    finally:
+        db.close()
+    assert job.status == "completed"
+    assert seen == 16
+    assert invoked == ["kb"] * 14
+    assert rejected == [
+        ("call-15", "rejected", "本轮步数已用尽，未执行新的工具调用。"),
+        ("call-16", "rejected", "本轮步数已用尽，未执行新的工具调用。"),
+    ]
+    assert "步数已用尽，先停在这里。" in "".join(_notes(session_id))

@@ -21,6 +21,8 @@ from app.models.models import (
     ScheduleConfirmClaim,
     Session as ChatSession,
     TaskRun,
+    TaskStep,
+    ToolCall,
     User,
 )
 from app.services import task_run
@@ -679,6 +681,83 @@ def test_watch_revision_upgrades_sqlite(tmp_path):
     assert "observed_progress_at" in restored
     assert "notice_progress_at" in restored
     engine.dispose()
+
+
+def test_expired_confirm_claim_is_closed_and_dispatched():
+    user_id, session_id = _pair()
+    job = _job(user_id, session_id, goal="expire-card")
+    task_run.wait_for_person(user_id=user_id, generation=job.generation)
+    token = uuid4().hex
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        step = TaskStep(
+            user_id=user_id,
+            task_run_id=job.id,
+            seq=1,
+            phase="awaiting_results",
+            content="",
+            reasoning_content="",
+        )
+        db.add(step)
+        db.flush()
+        db.add(
+            ToolCall(
+                user_id=user_id,
+                task_step_id=step.id,
+                tool_call_id="call-expire",
+                position=0,
+                name="mail.send",
+                arguments="{}",
+                state="awaiting_confirm",
+                claim_token=token,
+                intent_version=1,
+            )
+        )
+        db.add(
+            ScheduleConfirmClaim(
+                token=token,
+                user_id=user_id,
+                session_id=session_id,
+                status="open",
+                expires_at=_now() - timedelta(minutes=1),
+                action="mail.send",
+                fingerprint=token,
+                scope=f"mail:user:{user_id}",
+                generation_ids=json.dumps([job.id]),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    dispatched: list[int] = []
+
+    def capture(db, task_run_id, now=None):
+        dispatched.append(int(task_run_id))
+        return 0
+
+    module = importlib.import_module("app.tasks.watchdog_body")
+    original = module.dispatch_task if hasattr(module, "dispatch_task") else None
+    from app.services import resume
+
+    previous = resume.dispatch_task
+    resume.dispatch_task = capture
+    try:
+        run_sweep()
+    finally:
+        resume.dispatch_task = previous
+        if original is not None:
+            module.dispatch_task = original
+    db = SessionLocal()
+    try:
+        claim = db.get(ScheduleConfirmClaim, token)
+        call = db.query(ToolCall).filter(ToolCall.claim_token == token).one()
+        assert claim.status == "expired"
+        assert call.state == "expired"
+        assert call.result == "已过期"
+    finally:
+        db.close()
+    assert job.id in dispatched
 
 
 def test_beat_schedule_registers_the_watch():
