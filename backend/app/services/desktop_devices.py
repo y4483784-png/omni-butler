@@ -115,9 +115,15 @@ def _cancel_open_work(
 def _dispatch_released(db: Session, task_ids: list[int]) -> None:
     if not task_ids:
         return
-    from app.services.resume import dispatch_task
+    from app.models.models import TaskRun
+    from app.services.resume import dispatch_task, ring_session
 
     for task_id in task_ids:
+        row = db.get(TaskRun, int(task_id))
+        if row is not None:
+            begin_immediate(db)
+            ring_session(db, int(row.session_id))
+            db.commit()
         dispatch_task(db, int(task_id))
 
 

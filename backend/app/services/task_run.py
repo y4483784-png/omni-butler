@@ -487,6 +487,9 @@ def continue_job(*, user_id: int, generation: int) -> Turn:
 class IntentApply:
     applied: bool
     task_run_id: int | None = None
+    inbox_id: int | None = None
+    kind: str = ""
+    receipt: str = ""
 
 
 def _clock() -> datetime:
@@ -523,6 +526,7 @@ def apply_intent(
     text: str,
     web: str,
     web_constraint_message_id: int | None,
+    dispatch: bool = True,
 ) -> IntentApply:
     from app.models.models import ScheduleConfirmClaim
 
@@ -570,19 +574,23 @@ def apply_intent(
         .filter(TaskStep.task_run_id == row.id, ToolCall.state.in_(("pending", "running")))
         .all()
     )
-    row.intent_version = int(row.intent_version or 1) + 1
     row.web_constraint = _stored_web(web)
     row.web_constraint_message_id = web_constraint_message_id
-    row.goal = f"{row.goal or ''}{text or ''}"
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    inbox = enqueue_steer(
+        db,
+        user_id=int(row.user_id),
+        session_id=int(row.session_id),
+        text=text or "",
+        message_id=web_constraint_message_id,
+    )
+    ring(db, int(row.session_id))
     acknowledged = row.effect_ack_at is not None and bool(open_calls)
     if open_calls and not acknowledged:
         pass
     else:
-        row.exec_token = None
-        row.hold_until = None
-        row.dispatch_token = None
-        row.dispatch_until = None
-        row.exec_epoch = int(row.exec_epoch or 0) + 1
         row.continuation_due = True
     changed: list[str] = []
     for claim in claims:
@@ -614,8 +622,21 @@ def apply_intent(
             body=token,
         )
     task_run_id = row.id
+    inbox_id = int(inbox.id)
+    session_id = int(row.session_id)
+    owner_id = int(row.user_id)
     db.commit()
-    return IntentApply(applied=True, task_run_id=task_run_id)
+    if dispatch:
+        from app.services.resume import dispatch_inbox_consumer
+
+        dispatch_inbox_consumer(db, user_id=owner_id, session_id=session_id)
+    return IntentApply(
+        applied=True,
+        task_run_id=task_run_id,
+        inbox_id=inbox_id,
+        kind=inbox.kind,
+        receipt=inbox.receipt,
+    )
 
 
 def renew_hold(

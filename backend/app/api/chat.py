@@ -426,19 +426,29 @@ def _apply_talk(
         _bind_job_images(db, user_id=user_id, task_run_id=task_id, images=images)
         dispatch_task(db, task_id)
         return relation, None
-    if relation.relation in {"supplement", "redirect"} and relation.target_generation is not None:
+    listed = task_run.open_jobs(db, user_id=user_id, session_id=session_id)
+    if listed and relation.relation not in {"cancel", "ask", "new"}:
+        target = relation.target_generation
+        if target is None and len(listed) == 1:
+            target = listed[0].generation
+        if target is None:
+            return TalkReply(relation="ask", target_generation=None, web="allow", ask=relation.ask or ""), None
         applied = task_run.apply_intent(
             db,
             user_id=user_id,
-            generation=relation.target_generation,
+            generation=target,
             text=message,
             web=relation.web,
             web_constraint_message_id=message_id,
+            dispatch=False,
         )
         if not applied.applied:
             return TalkReply(relation="ask", target_generation=None, web="allow", ask=relation.ask or ""), None
         _bind_job_images(db, user_id=user_id, task_run_id=applied.task_run_id, images=images)
-        return relation, applied.task_run_id
+        from app.services.resume import dispatch_inbox_consumer
+
+        dispatch_inbox_consumer(db, user_id=int(user_id), session_id=int(session_id))
+        return relation, applied
     if relation.relation == "cancel" and relation.target_generation is not None:
         try:
             task_run.stop(user_id=user_id, generation=relation.target_generation)
@@ -606,9 +616,14 @@ async def chat(
             message_id=saved_user_id,
             images=images,
         )
+        inbox_ack = keep_job_id if hasattr(keep_job_id, "inbox_id") else None
+        if inbox_ack is not None:
+            keep_job_id = inbox_ack.task_run_id
         from app.services.calendar import void_draft_schedule_cards
 
         void_draft_schedule_cards(db, session.id, keep_task_run_id=keep_job_id)
+    else:
+        inbox_ack = None
     talk_ask = talk.ask if talk is not None and talk.relation == "ask" else ""
 
     def _finish_persist(
@@ -709,7 +724,12 @@ async def chat(
                 stream_usage: dict = {}
                 rejected_body = False
                 try:
-                    yield _sse({"type": "ack", "path": "agent", "keep_task_run_id": keep_job_id})
+                    ack = {"type": "ack", "path": "agent", "keep_task_run_id": keep_job_id}
+                    if inbox_ack is not None and inbox_ack.inbox_id is not None:
+                        ack["inbox_id"] = inbox_ack.inbox_id
+                        ack["kind"] = inbox_ack.kind
+                        ack["receipt"] = inbox_ack.receipt
+                    yield _sse(ack)
                     if new_title:
                         yield _sse({"type": "session_title", "content": new_title})
                     yield _sse({"type": "status", "phase": "planning"})
@@ -1102,3 +1122,33 @@ def acknowledge_unknown(
         submitted_control=body.control == ACK_CONTROL,
     )
     return {"accepted": bool(accepted)}
+
+
+class StopBody(BaseModel):
+    session_id: int
+
+
+@router.post("/stop")
+def stop_session_jobs(
+    body: StopBody,
+    user: User = Depends(get_current_user),
+    db: DbSession = Depends(get_db_scoped),
+):
+    from app.services.session_doorbell import abandon
+    from app.services.session_inbox import withdraw_pending_steers
+
+    set_rls_context(db, int(user.id))
+    require_owned_session(db, int(body.session_id), int(user.id))
+    listed = task_run.open_jobs(db, user_id=int(user.id), session_id=int(body.session_id))
+    stopped = []
+    for job in listed:
+        try:
+            task_run.stop(user_id=int(user.id), generation=int(job.generation))
+            stopped.append(int(job.generation))
+        except task_run.MissingTurn:
+            continue
+    begin_immediate(db)
+    withdrawn = withdraw_pending_steers(db, user_id=int(user.id), session_id=int(body.session_id))
+    abandon(db, int(body.session_id))
+    db.commit()
+    return {"ok": True, "stopped": stopped, "withdrawn": withdrawn}

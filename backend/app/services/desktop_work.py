@@ -307,6 +307,10 @@ def finish_work(
     if job is not None and job.status == "waiting_resource" and _all_terminal(db, task_id):
         job.continuation_due = True
         wake = True
+    if wake and job is not None:
+        from app.services.resume import ring_session
+
+        ring_session(db, int(job.session_id))
     db.commit()
     if wake:
         from app.services.resume import dispatch_task

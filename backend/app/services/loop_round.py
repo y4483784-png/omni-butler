@@ -811,9 +811,9 @@ def wake_confirmed_job(db: Session, *, user_id: int, token: str) -> None:
     task_id = task_id_for_claim(db, user_id=user_id, token=token)
     if task_id is None:
         return
-    from app.services.resume import dispatch_task
+    from app.services.resume import ring_then_dispatch
 
-    dispatch_task(db, task_id)
+    ring_then_dispatch(db, task_id)
 
 
 def task_id_for_claim(db: Session, *, user_id: int, token: str) -> int | None:

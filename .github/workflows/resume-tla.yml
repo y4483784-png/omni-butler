@@ -33,3 +33,4 @@ jobs:
           python3 verification/resume/check.py --allow-stale
           python3 verification/resume/check.py --allow-dirty
           python3 verification/resume/check.py --drop-recover
+          python3 verification/resume/check.py --drop-rering

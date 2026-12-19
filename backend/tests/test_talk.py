@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from app.core.db import SessionLocal, set_rls_context
 from app.core.generation_stop import current_key
-from app.models.models import CalendarEvent, Message, ScheduleConfirmClaim, Session as ChatSession, TaskRun, User
+from app.models.models import CalendarEvent, Message, ScheduleConfirmClaim, Session as ChatSession, SessionInbox, TaskRun, User
 from app.services import task_run
 from app.services.calendar import void_draft_schedule_cards
 from app.services.message_format import serialize_message
@@ -52,6 +52,20 @@ def _session(user_id: int) -> int:
 def _pair() -> tuple[int, int]:
     user_id = _user()
     return user_id, _session(user_id)
+
+
+def _inbox_texts(session_id: int, *, kind: str = "steer") -> list[str]:
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(SessionInbox)
+            .filter(SessionInbox.session_id == session_id, SessionInbox.kind == kind)
+            .order_by(SessionInbox.enqueued_seq.asc())
+            .all()
+        )
+        return [row.text for row in rows]
+    finally:
+        db.close()
 
 
 def _open_job(
@@ -328,7 +342,7 @@ def test_supplement_changes_only_that_job_and_its_open_claim():
             web="allow",
             web_constraint_message_id=9,
         )
-        missed = task_run.renew_hold(
+        held = task_run.renew_hold(
             db,
             user_id=user_id,
             generation=job.generation,
@@ -340,14 +354,13 @@ def test_supplement_changes_only_that_job_and_its_open_claim():
         db.close()
     assert applied.applied is True
     assert applied.task_run_id == job.id
-    assert missed == 0
+    assert held == 1
     current = task_run.get(user_id=user_id, generation=job.generation)
     assert current.status == "running"
-    assert current.intent_version == 2
-    assert current.exec_token is None
-    assert current.hold_until is None
-    assert current.continuation_due is True
-    assert current.goal == "alphamore"
+    assert current.intent_version == 1
+    assert current.exec_token == "worker-old"
+    assert current.goal == "alpha"
+    assert _inbox_texts(session_id) == ["more"]
     assert current.web_constraint == "allow"
     assert current.web_constraint_message_id == 9
     untouched = task_run.get(user_id=user_id, generation=other.generation)
@@ -408,8 +421,9 @@ def test_redirect_to_forbid_denies_web_execution():
     assert applied.applied is True
     current = task_run.get(user_id=user_id, generation=allowed.generation)
     assert current.web_constraint == "forbid"
-    assert current.intent_version == 2
-    assert current.exec_token is None
+    assert current.intent_version == 1
+    assert current.goal == "look"
+    assert _inbox_texts(session_id) == ["stop searching"]
     _set_hold(user_id, allowed.generation, "worker-b", epoch=current.exec_epoch)
     db = SessionLocal()
     try:
@@ -489,10 +503,10 @@ def test_waiting_resource_apply_intent_returns_to_running():
     assert applied.applied is True
     current = task_run.get(user_id=user_id, generation=job.generation)
     assert current.status == "running"
-    assert current.exec_token is None
     assert current.continuation_due is True
-    assert current.intent_version == 2
-    assert current.goal == "waitgo"
+    assert current.intent_version == 1
+    assert current.goal == "wait"
+    assert _inbox_texts(session_id) == ["go"]
 
 
 def test_waiting_person_apply_intent_stays_waiting():
@@ -517,7 +531,8 @@ def test_waiting_person_apply_intent_stays_waiting():
     assert current.status == "waiting_person"
     assert current.exec_token is None
     assert current.continuation_due is True
-    assert current.goal == "askthanks"
+    assert current.goal == "ask"
+    assert _inbox_texts(session_id) == ["thanks"]
 
 
 def test_apply_intent_on_a_turn_changes_nothing():
@@ -1009,11 +1024,9 @@ def test_supplement_through_chat_changes_only_that_job(plain_client: TestClient)
     rows = _jobs(session_id)
     tea = next(row for row in rows if row.goal.startswith("start the tea search"))
     assert tea.status == "running"
-    assert tea.intent_version == 2
-    assert tea.exec_token is None
-    assert tea.continuation_due is True
     assert tea.web_constraint == "allow"
-    assert tea.goal == "start the tea searchadd this to the same work"
+    assert tea.goal == "start the tea search"
+    assert _inbox_texts(session_id) == ["add this to the same work"]
     kept = task_run.get(user_id=user_id, generation=other.generation)
     assert kept.status == "running"
     assert kept.intent_version == 1
@@ -1031,7 +1044,8 @@ def test_forbid_on_one_job_survives_a_later_allow_job(plain_client: TestClient):
     assert len(rows) == 2
     assert rows[0].web_constraint == "forbid"
     assert rows[0].status == "running"
-    assert rows[0].intent_version == 2
+    assert rows[0].goal == "start the tea search"
+    assert _inbox_texts(session_id) == ["do not search from here on"]
     assert rows[1].web_constraint == "allow"
     assert rows[1].status == "running"
     assert rows[1].intent_version == 1

@@ -12,7 +12,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     false,
-    text,
+    text as sql_text,
 )
 
 from app.core.db import Base
@@ -42,18 +42,24 @@ class Session(Base):
     context_summary = Column(Text, default="")
     context_summary_upto_message_id = Column(Integer, default=0)
     working_state = Column(Text, default="")  # JSON: evidence refs, last analysis, doc ids
+    doorbell = Column(Boolean, nullable=False, default=False, server_default=false())
+    loop_suspended_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 SESSION_EVENT_KINDS = ("message", "step", "status", "confirm", "notice")
 
+SESSION_INBOX_KINDS = ("steer", "followup")
+SESSION_INBOX_STATUSES = ("pending", "promoted", "consumed", "cancelled", "refused")
+SESSION_INBOX_RECEIPTS = ("queued", "refused", "withdrawn", "not_withdrawn", "")
+
 
 class SessionCursor(Base):
     __tablename__ = "session_cursors"
     session_id = Column(Integer, ForeignKey("sessions.id"), primary_key=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
-    published_seq = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    published_seq = Column(Integer, nullable=False, default=0, server_default=sql_text("0"))
 
 
 class SessionEvent(Base):
@@ -70,7 +76,36 @@ class SessionEvent(Base):
     session_id = Column(Integer, ForeignKey("sessions.id"), nullable=False)
     seq = Column(Integer, nullable=False)
     kind = Column(String, nullable=False)
-    body = Column(Text, nullable=False, default="", server_default=text("''"))
+    body = Column(Text, nullable=False, default="", server_default=sql_text("''"))
+
+
+class SessionInbox(Base):
+    __tablename__ = "session_inbox"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ({})".format(", ".join(repr(kind) for kind in SESSION_INBOX_KINDS)),
+            name="ck_session_inbox_kind",
+        ),
+        CheckConstraint(
+            "status IN ({})".format(", ".join(repr(status) for status in SESSION_INBOX_STATUSES)),
+            name="ck_session_inbox_status",
+        ),
+        UniqueConstraint("session_id", "enqueued_seq", name="uq_session_inbox_session_seq"),
+        Index("ix_session_inbox_session_kind_seq", "session_id", "kind", "enqueued_seq"),
+    )
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(Integer, ForeignKey("sessions.id"), nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey("messages.id"), nullable=True)
+    kind = Column(String, nullable=False)
+    text = Column(Text, nullable=False, default="", server_default=sql_text("''"))
+    status = Column(String, nullable=False)
+    receipt = Column(String, nullable=False, default="", server_default=sql_text("''"))
+    enqueued_seq = Column(Integer, nullable=False)
+    after_seq = Column(Integer, nullable=False, default=0, server_default=sql_text("0"))
+    task_run_id = Column(Integer, ForeignKey("task_runs.id"), nullable=True, index=True)
+    created_at = Column(DateTime, default=_utcnow)
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class Message(Base):
@@ -96,8 +131,8 @@ class ScheduleConfirmClaim(Base):
             "action",
             "fingerprint",
             unique=True,
-            sqlite_where=text("status IN ('open', 'unknown')"),
-            postgresql_where=text("status IN ('open', 'unknown')"),
+            sqlite_where=sql_text("status IN ('open', 'unknown')"),
+            postgresql_where=sql_text("status IN ('open', 'unknown')"),
         ),
     )
     token = Column(String, primary_key=True)
@@ -111,7 +146,7 @@ class ScheduleConfirmClaim(Base):
     scope = Column(String, nullable=False, default="")
     generation_ids = Column(Text, nullable=False, default="[]")
     remote_request_id = Column(String, nullable=False, default="")
-    intent_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    intent_version = Column(Integer, nullable=False, default=1, server_default=sql_text("1"))
     armed_at = Column(DateTime, nullable=True)
     confirm_until = Column(DateTime, nullable=True)
     device_id = Column(Integer, ForeignKey("desktop_devices.id"), nullable=True)
@@ -157,19 +192,19 @@ class TaskRun(Base):
     status = Column(String, nullable=False)
     allowed_tools = Column(Text, nullable=False)
     created_at = Column(DateTime, default=_utcnow)
-    kind = Column(String, nullable=False, default="turn", server_default=text("'turn'"))
-    goal = Column(Text, nullable=False, default="", server_default=text("''"))
-    web_constraint = Column(String, nullable=False, default="allow", server_default=text("'allow'"))
+    kind = Column(String, nullable=False, default="turn", server_default=sql_text("'turn'"))
+    goal = Column(Text, nullable=False, default="", server_default=sql_text("''"))
+    web_constraint = Column(String, nullable=False, default="allow", server_default=sql_text("'allow'"))
     web_constraint_message_id = Column(Integer, nullable=True)
-    intent_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    intent_version = Column(Integer, nullable=False, default=1, server_default=sql_text("1"))
     last_progress_at = Column(DateTime, nullable=True)
     observed_progress_at = Column(DateTime, nullable=True)
     notice_progress_at = Column(DateTime, nullable=True)
     dispatch_token = Column(String, nullable=True)
-    dispatch_epoch = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    dispatch_epoch = Column(Integer, nullable=False, default=0, server_default=sql_text("0"))
     dispatch_until = Column(DateTime, nullable=True)
     exec_token = Column(String, nullable=True)
-    exec_epoch = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    exec_epoch = Column(Integer, nullable=False, default=0, server_default=sql_text("0"))
     hold_until = Column(DateTime, nullable=True)
     continuation_due = Column(Boolean, nullable=False, default=False, server_default=false())
     effect_ack_at = Column(DateTime, nullable=True)
@@ -217,8 +252,8 @@ class TaskStep(Base):
     task_run_id = Column(Integer, ForeignKey("task_runs.id"), nullable=False, index=True)
     seq = Column(Integer, nullable=False)
     phase = Column(String, nullable=False)
-    content = Column(Text, nullable=False, default="", server_default=text("''"))
-    reasoning_content = Column(Text, nullable=False, default="", server_default=text("''"))
+    content = Column(Text, nullable=False, default="", server_default=sql_text("''"))
+    reasoning_content = Column(Text, nullable=False, default="", server_default=sql_text("''"))
 
 
 class ToolCall(Base):
@@ -236,10 +271,10 @@ class ToolCall(Base):
     tool_call_id = Column(String, nullable=False)
     position = Column(Integer, nullable=False)
     name = Column(String, nullable=False)
-    arguments = Column(Text, nullable=False, default="", server_default=text("''"))
+    arguments = Column(Text, nullable=False, default="", server_default=sql_text("''"))
     state = Column(String, nullable=False)
     claim_token = Column(String, nullable=True)
-    intent_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
+    intent_version = Column(Integer, nullable=False, default=1, server_default=sql_text("1"))
     result = Column(Text, nullable=True)
     owner_token = Column(String, nullable=True)
     attempt = Column(Integer, nullable=True)
@@ -282,23 +317,23 @@ class ToolCallEffect(Base):
             "owner_token",
             "attempt",
             unique=True,
-            sqlite_where=text("owner_token IS NOT NULL"),
-            postgresql_where=text("owner_token IS NOT NULL"),
+            sqlite_where=sql_text("owner_token IS NOT NULL"),
+            postgresql_where=sql_text("owner_token IS NOT NULL"),
         ),
         Index(
             "uq_tool_call_effects_unattributed",
             "tool_call_pk",
             "body",
             unique=True,
-            sqlite_where=text("owner_token IS NULL"),
-            postgresql_where=text("owner_token IS NULL"),
+            sqlite_where=sql_text("owner_token IS NULL"),
+            postgresql_where=sql_text("owner_token IS NULL"),
         ),
     )
     id = Column(Integer, primary_key=True)
     tool_call_pk = Column(Integer, ForeignKey("tool_calls.id"), nullable=False, index=True)
     owner_token = Column(String, nullable=True)
     attempt = Column(Integer, nullable=True)
-    body = Column(Text, nullable=False, default="", server_default=text("''"))
+    body = Column(Text, nullable=False, default="", server_default=sql_text("''"))
 
 
 class ToolCallEffectConflict(Base):
@@ -307,7 +342,7 @@ class ToolCallEffectConflict(Base):
     tool_call_pk = Column(Integer, ForeignKey("tool_calls.id"), nullable=False, index=True)
     owner_token = Column(String, nullable=False)
     attempt = Column(Integer, nullable=False)
-    body = Column(Text, nullable=False, default="", server_default=text("''"))
+    body = Column(Text, nullable=False, default="", server_default=sql_text("''"))
 
 
 class Document(Base):
@@ -355,8 +390,8 @@ class CalendarEvent(Base):
             "provider",
             "external_id",
             unique=True,
-            sqlite_where=text("external_id <> ''"),
-            postgresql_where=text("external_id <> ''"),
+            sqlite_where=sql_text("external_id <> ''"),
+            postgresql_where=sql_text("external_id <> ''"),
         ),
     )
     id = Column(Integer, primary_key=True)
@@ -593,16 +628,16 @@ class MemoryLedger(Base):
             "kind",
             "key",
             unique=True,
-            sqlite_where=text("source = 'turn'"),
-            postgresql_where=text("source = 'turn'"),
+            sqlite_where=sql_text("source = 'turn'"),
+            postgresql_where=sql_text("source = 'turn'"),
         ),
         Index(
             "uq_memory_ledger_settle",
             "user_id",
             "source_ref",
             unique=True,
-            sqlite_where=text("source = 'settle'"),
-            postgresql_where=text("source = 'settle'"),
+            sqlite_where=sql_text("source = 'settle'"),
+            postgresql_where=sql_text("source = 'settle'"),
         ),
     )
     id = Column(Integer, primary_key=True)
@@ -676,7 +711,7 @@ class DesktopDevice(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     token_hash = Column(String, nullable=False)
     label = Column(String, nullable=False)
-    origin = Column(String, nullable=False, default="manual", server_default=text("'manual'"))
+    origin = Column(String, nullable=False, default="manual", server_default=sql_text("'manual'"))
     created_at = Column(DateTime, default=_utcnow)
     revoked_at = Column(DateTime, nullable=True)
 
@@ -698,7 +733,7 @@ class DesktopWorkItem(Base):
     tool_call_pk = Column(Integer, ForeignKey("tool_calls.id"), nullable=False)
     tool_call_id = Column(String, nullable=False)
     action = Column(String, nullable=False)
-    payload_json = Column(Text, nullable=False, default="", server_default=text("''"))
+    payload_json = Column(Text, nullable=False, default="", server_default=sql_text("''"))
     status = Column(String, nullable=False, default="queued")
     result_text = Column(Text, nullable=True)
     created_at = Column(DateTime, default=_utcnow)

@@ -1597,7 +1597,6 @@ def test_a_message_bound_to_an_open_job_keeps_png_bytes_for_a_later_run(auth_cli
     from app.core.db import SessionLocal, set_rls_context
     from app.core.llm import ModelTurn
     from app.services import task_run
-    from app.services.resume import dispatch_task
     from app.storage import factory as blob_factory
     from app.tasks.job import set_executor
 
@@ -1627,20 +1626,17 @@ def test_a_message_bound_to_an_open_job_keeps_png_bytes_for_a_later_run(auth_cli
 
     set_executor(None)
     try:
-        _post_picture(auth_client, session_id, "add the photo", relation, hold_worker=False)
+        published = _post_picture(auth_client, session_id, "add the photo", relation, hold_worker=True)
         job_id = _job_id(session_id)
         ready = _ready_images(job_id)
         stored = [blob for blob in store.objects.values() if blob == PNG]
         set_executor(executor)
-        db = SessionLocal()
-        try:
-            set_rls_context(db, 1)
-            dispatched = dispatch_task(db, job_id)
-        finally:
-            db.close()
+        from app.tasks.job import run_job
+
+        run_job(*published[0])
         urls = _image_urls(seen[0]) if seen else []
         digest = hashlib.sha256(PNG).hexdigest()
-        assert dispatched == 1
+        assert published
         assert (ready, stored, urls) == (
             [("image/png", len(PNG), digest, "ready")],
             [PNG],

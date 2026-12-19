@@ -435,6 +435,11 @@ def dispatch_task(db: Session, task_run_id: int, *, now: datetime | None = None)
                     kind="status",
                     body="running",
                 )
+        row = db.get(TaskRun, int(task_run_id))
+        if row is not None:
+            from app.services.session_doorbell import claim_and_take
+
+            claim_and_take(db, int(row.session_id), now=now)
         db.commit()
         _publish_run(db, int(task_run_id), token)
         return 1
@@ -487,8 +492,68 @@ def enqueue_job(
         web_constraint_message_id=message_id,
     )
     task_id = int(turn.id)
+    from app.services.session_doorbell import ring
+
+    ring(db, int(session_id))
     db.commit()
     if dispatch:
         dispatch_task(db, task_id)
     return task_id
+
+
+def dispatch_inbox_consumer(db: Session, *, user_id: int, session_id: int) -> int:
+    from app.services.session_inbox import max_open_job
+
+    top = max_open_job(db, user_id=int(user_id), session_id=int(session_id))
+    if top is None or str(top.status) == "waiting_person":
+        return 0
+    return dispatch_task(db, int(top.id))
+
+
+def ring_session(db: Session, session_id: int) -> None:
+    from app.services.session_doorbell import ring
+
+    ring(db, int(session_id))
+
+
+def dispatch_session_jobs(
+    db: Session,
+    session_id: int,
+    *,
+    open_ids: set[int] | None = None,
+) -> int:
+    from app.services.session_doorbell import abandon
+
+    rows = (
+        db.query(TaskRun)
+        .filter(
+            TaskRun.session_id == int(session_id),
+            TaskRun.kind == "job",
+            TaskRun.status.in_(("running", "waiting_person", "waiting_resource")),
+        )
+        .order_by(TaskRun.generation.asc())
+        .all()
+    )
+    if not rows:
+        begin_immediate(db)
+        abandon(db, int(session_id))
+        db.commit()
+        return 0
+    started = 0
+    for row in rows:
+        if open_ids is not None and int(row.id) not in open_ids:
+            continue
+        started += dispatch_task(db, int(row.id))
+    return started
+
+
+def ring_then_dispatch(db: Session, task_run_id: int) -> int:
+    """Ring in this transaction, commit, then poke. Used after a wake already committed."""
+    row = db.get(TaskRun, int(task_run_id))
+    if row is None:
+        return 0
+    begin_immediate(db)
+    ring_session(db, int(row.session_id))
+    db.commit()
+    return dispatch_task(db, int(task_run_id))
 

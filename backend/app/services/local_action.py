@@ -536,6 +536,9 @@ def _resume_same_job(db: Session, *, user_id: int, token: str, request_id: str) 
         call_row=call_row,
         request_id=request_id,
     )
+    from app.services.resume import ring_session
+
+    ring_session(db, int(job.session_id))
     db.commit()
     if stopped:
         return

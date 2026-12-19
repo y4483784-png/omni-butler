@@ -539,10 +539,15 @@ button,
   color: #5E5E5E;
 }
 .send-btn.is-stop {
+  width: auto;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 14px;
   background: var(--ob-ink);
   color: var(--ob-user-ink);
   opacity: 1;
   cursor: pointer;
+  font-size: 12px;
 }
 
 .bubble table {

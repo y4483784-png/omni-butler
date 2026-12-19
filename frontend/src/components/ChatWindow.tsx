@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useStore, type PendingSend } from "../store/useStore";
-import { hydrateSessionMessages, startChatStream, stopChatStream } from "../services/chatStream";
+import { hydrateSessionMessages, startChatStream, stopChatStream, stopSessionJobs } from "../services/chatStream";
 import { watchSession } from "../services/sessionWatch";
 import { createSession, listSessions, type ChatMsg, type MeetingBrief } from "../api/client";
 import { imageFromFile } from "../chatImage";
@@ -81,6 +81,12 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
   const routeHint = chat?.routeHint ?? "";
   const phaseHint = chat?.phaseHint ?? "";
   const jobs = chat?.jobs ?? [];
+  const openJobs = jobs.some(
+    (job) =>
+      job.kind === "job" &&
+      (job.status === "running" || job.status === "waiting_person" || job.status === "waiting_resource"),
+  );
+  const showStop = busy || openJobs;
 
   const updateSessionTitle = useStore((s) => s.updateSessionTitle);
   const openArtifact = useStore((s) => s.openArtifact);
@@ -127,7 +133,7 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
   }, [input, pending.length]);
 
   useEffect(() => {
-    if (sessionId == null || !pendingSend || busy) return;
+    if (sessionId == null || !pendingSend) return;
     const text = pendingSend.text;
     const images = pendingSend.images;
     const localImages = pendingSend.localImages;
@@ -140,7 +146,7 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
       images,
       localImages,
     });
-  }, [pendingSend, busy, sessionId, useKb, kbFocusIds, updateSessionTitle]);
+  }, [pendingSend, sessionId, useKb, kbFocusIds, updateSessionTitle]);
 
   function releaseUrl(url: string) {
     URL.revokeObjectURL(url);
@@ -168,7 +174,7 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
 
   async function send() {
     if (creatingRef.current) return;
-    const started = beginSend(composerRef.current, busy || creating);
+    const started = beginSend(composerRef.current, creating);
     if (!started) return;
     for (const reader of readersRef.current) reader.abort();
     readersRef.current = [];
@@ -446,28 +452,29 @@ export function ChatWindow({ sessionId }: { sessionId: number | null }) {
               }
             }}
           />
-          {busy ? (
+          <button
+            type="button"
+            className="send-btn"
+            aria-label="发送"
+            onClick={send}
+            disabled={creating || (!input.trim() && pending.length === 0)}
+          >
+            <ArrowUpIcon />
+          </button>
+          {showStop ? (
             <button
               type="button"
               className="send-btn is-stop"
               aria-label="停止"
               onClick={() => {
-                if (sessionId != null) stopChatStream(sessionId);
+                if (sessionId == null) return;
+                stopChatStream(sessionId);
+                void stopSessionJobs(sessionId);
               }}
             >
-              <StopIcon />
+              停止
             </button>
-          ) : (
-            <button
-              type="button"
-              className="send-btn"
-              aria-label="发送"
-              onClick={send}
-              disabled={creating || (!input.trim() && pending.length === 0)}
-            >
-              <ArrowUpIcon />
-            </button>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

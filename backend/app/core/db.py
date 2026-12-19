@@ -231,6 +231,8 @@ def _sqlite_add_column_if_missing(table: str, column: str, coltype: str) -> None
     with engine.connect() as conn:
         rows = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
         names = {r[1] for r in rows}
+        if not names:
+            return
         if column not in names:
             conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}"))
             conn.commit()
@@ -480,6 +482,10 @@ def init_db():
     _sqlite_add_column_if_missing("sessions", "context_summary", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("sessions", "context_summary_upto_message_id", "INTEGER DEFAULT 0")
     _sqlite_add_column_if_missing("sessions", "working_state", "TEXT DEFAULT ''")
+    _sqlite_add_column_if_missing("sessions", "doorbell", "INTEGER NOT NULL DEFAULT 0")
+    _sqlite_add_column_if_missing("sessions", "loop_suspended_at", "DATETIME")
+    _sqlite_add_column_if_missing("session_inbox", "after_seq", "INTEGER NOT NULL DEFAULT 0")
+    _sqlite_add_column_if_missing("session_inbox", "task_run_id", "INTEGER")
     _sqlite_add_column_if_missing("messages", "citations", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("messages", "reasoning", "TEXT")
     _postgres_add_column_if_missing("messages", "reasoning", "TEXT")
@@ -508,6 +514,10 @@ def init_db():
     _postgres_add_column_if_missing("sessions", "context_summary", "TEXT")
     _postgres_add_column_if_missing("sessions", "context_summary_upto_message_id", "INTEGER")
     _postgres_add_column_if_missing("sessions", "working_state", "TEXT")
+    _postgres_add_column_if_missing("sessions", "doorbell", "BOOLEAN NOT NULL DEFAULT false")
+    _postgres_add_column_if_missing("sessions", "loop_suspended_at", "TIMESTAMP NULL")
+    _postgres_add_column_if_missing("session_inbox", "after_seq", "INTEGER NOT NULL DEFAULT 0")
+    _postgres_add_column_if_missing("session_inbox", "task_run_id", "INTEGER")
     # Calendar provider fields (belt if alembic 0007 not applied)
     _sqlite_add_column_if_missing("calendar_events", "timezone", "TEXT DEFAULT ''")
     _sqlite_add_column_if_missing("calendar_events", "location", "TEXT DEFAULT ''")
