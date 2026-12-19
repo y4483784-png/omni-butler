@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     celery_ingest_time_limit: int = 1800
     celery_stale_after_seconds: int = 3600
     celery_stale_check_seconds: int = 300
+    job_max_steps: int = 15
 
     # Chat behaviour (PRD: last 10 turns sliding window of verbatim turns)
     max_context_turns: int = 10

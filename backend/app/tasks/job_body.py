@@ -346,12 +346,28 @@ def _drive_held(db, job: TaskRun, hold, pulse: "_HoldPulse") -> None:
                 return
             asked = None if step is None else int(step.seq)
             produced, message_id = _g("_request")(db, job, hold, pulse)
-            if produced is None or is_stopped():
+            if produced is None:
+                return
+            if is_stopped():
+                from app.agents.repetition_guard import REPETITION_LOOP_INTERRUPTED
+
+                if produced.content == REPETITION_LOOP_INTERRUPTED:
+                    save_turn(db, hold=hold, turn=produced, message_id=message_id)
                 return
             saved = save_turn(db, hold=hold, turn=produced, message_id=message_id)
             if saved is None or saved.phase is Phase.FINAL_ANSWER:
                 return
             if asked is not None and saved.seq == asked:
+                return
+            if saved.seq > int(settings.job_max_steps):
+                from app.core.llm import ModelTurn
+
+                save_turn(
+                    db,
+                    hold=hold,
+                    turn=ModelTurn(_BUDGET_FALLBACK, "", (), "stop"),
+                    message_id=message_id,
+                )
                 return
             continue
         drafts: dict[str, dict] = {}
@@ -454,6 +470,7 @@ def _request(db, job: TaskRun, hold, pulse: "_HoldPulse"):
     )
     messages = _transcript(db, job, loaded.blocks if loaded.kind != "hidden" else ())
     tools = job_tools(constitution=load_constitution(), web_constraint=job.web_constraint or "allow")
+    messages, tools = _budget_request(db, job, messages, tools)
     assert_body_within_limit(_build_job_request(resolve_executor(), messages, stream=False, tools=tools))
     db.commit()
     if pulse.lost():
@@ -464,6 +481,26 @@ def _request(db, job: TaskRun, hold, pulse: "_HoldPulse"):
     if streamed is None:
         return None, None
     return streamed
+
+
+_WRAP_UP_SOON = "步数即将用尽。先给出目前能确定的结论，不要再开新的写入。"
+_WRAP_UP_FINAL = (
+    "本轮工具步数已用尽。只根据已有对话和工具结果给出最终答复。"
+    "不要再调用工具。未完成的部分要说明还剩什么。"
+)
+_BUDGET_FALLBACK = "步数已用尽，先停在这里。上面是目前能确定的结果。"
+
+
+def _budget_request(db, job: TaskRun, messages: list[dict], tools: list[dict]) -> tuple[list[dict], list[dict]]:
+    from app.services.loop_round import _next_seq
+
+    nxt = _next_seq(db, job.id)
+    limit = int(settings.job_max_steps)
+    if nxt == limit - 1:
+        return [*messages, {"role": "user", "content": _WRAP_UP_SOON}], tools
+    if nxt >= limit:
+        return [*messages, {"role": "user", "content": _WRAP_UP_FINAL}], []
+    return messages, tools
 
 
 def _transcript(db, job: TaskRun, blocks) -> list[dict]:
@@ -529,20 +566,37 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
         stream_chat,
     )
 
+    from app.agents.repetition_guard import (
+        REPETITION_LOOP_INTERRUPTED,
+        REPETITION_LOOP_INTERRUPTED_USER,
+        STOP_PATH_MIN_CHARS,
+        RunawayStreamWatch,
+        is_runaway_repetition,
+    )
+
     content: list[str] = []
     reasoning: list[str] = []
     fragments: dict[int, dict[str, str]] = {}
     finish = "stop"
     message_id = None
     previous = None
+    visible_watch = RunawayStreamWatch()
+    reasoning_watch = RunawayStreamWatch()
+    runaway = False
 
     async for item in stream_chat(messages, role=Role.CHAT, tools=tools, job=True):
         if pulse.lost():
             return None
         if isinstance(item, ReasoningDelta):
+            if reasoning_watch.feed(item.text):
+                runaway = True
+                break
             reasoning.append(item.text)
             continue
         if isinstance(item, AnswerDelta):
+            if visible_watch.feed(item.text):
+                runaway = True
+                break
             content.append(item.text)
             stored = _g("commit_job_output")(
                 db,
@@ -575,6 +629,17 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
             finish = item.finish
     if pulse.lost():
         return None
+    visible = "".join(content).strip()
+    thought = "".join(reasoning)
+    stopped = is_stopped()
+    if runaway or (
+        finish == "stop" and len(visible) >= STOP_PATH_MIN_CHARS and is_runaway_repetition(visible)
+    ) or (stopped and visible and is_runaway_repetition(visible)):
+        visible = REPETITION_LOOP_INTERRUPTED
+        thought = ""
+        fragments = {}
+        finish = "stop"
+        content = [REPETITION_LOOP_INTERRUPTED_USER]
     if content:
         stored = _g("commit_job_output")(
             db,
@@ -582,7 +647,7 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
             session_id=int(job.session_id),
             generation=int(job.generation),
             message_id=message_id,
-            content="".join(content),
+            content="".join(content) if visible != REPETITION_LOOP_INTERRUPTED else REPETITION_LOOP_INTERRUPTED_USER,
             now=datetime.now(timezone.utc),
             previous_commit_at=previous,
             newer=True,
@@ -598,7 +663,7 @@ async def _stream_turn(db, job: TaskRun, messages: list[dict], tools: list[dict]
         ToolCallSpec(slot["id"], slot["name"], slot["arguments"])
         for _index, slot in sorted(fragments.items())
     )
-    return ModelTurn("".join(content).strip(), "".join(reasoning), specs, finish), message_id
+    return ModelTurn(visible, thought, specs, finish), message_id
 
 
 def _remote_marker(db, row: ToolCall) -> str:

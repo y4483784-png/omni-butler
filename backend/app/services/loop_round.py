@@ -51,6 +51,9 @@ def internal_tool_name(name: str) -> str:
 
 
 _OUTCOME_TEXT = {"confirm": "已确认", "reject": "已拒绝", "expire": "已过期"}
+LENGTH_TRUNCATED = "输出达到长度上限，参数可能不完整，需要重发。"
+CANCELLED_TEXT = "已取消"
+BUDGET_REJECTED = "本轮步数已用尽，未执行新的工具调用。"
 
 
 class Phase(str, Enum):
@@ -327,8 +330,17 @@ def save_turn(
             )
         )
     if (turn.content or "").strip():
-        _write_answer(db, job.session_id, message_id, turn.content)
-        _note(db, job, "message", turn.content)
+        visible = _visible_turn_content(turn.content)
+        _write_answer(db, job.session_id, message_id, visible)
+        _note(db, job, "message", visible)
+    reject_reason = _unexecuted_turn_reason(turn, step.seq)
+    if reject_reason is not None:
+        db.flush()
+        try:
+            step = _reject_saved_calls(db, row, turn, step, reject_reason)
+        except IllegalPhase:
+            db.rollback()
+            return None
     task_run.touch_progress(db, user_id=job.user_id, generation=job.generation)
     if not _commit_job(db, job, kind="step", body=step.phase.value):
         return None
@@ -794,6 +806,128 @@ def _desktop_result_ready(db: Session, hold: Hold) -> bool:
     return bool(rows) and ready and all(CallState(row.state) in TERMINAL for row in rows)
 
 
+def wake_confirmed_job(db: Session, *, user_id: int, token: str) -> None:
+    """Dispatch the job after the confirm transaction has already committed."""
+    task_id = task_id_for_claim(db, user_id=user_id, token=token)
+    if task_id is None:
+        return
+    from app.services.resume import dispatch_task
+
+    dispatch_task(db, task_id)
+
+
+def task_id_for_claim(db: Session, *, user_id: int, token: str) -> int | None:
+    key = str(token or "").strip()
+    if not key:
+        return None
+    call_row = (
+        db.query(ToolCall)
+        .filter(ToolCall.user_id == user_id, ToolCall.claim_token == key)
+        .one_or_none()
+    )
+    if call_row is None:
+        return None
+    step_row = db.get(TaskStep, call_row.task_step_id)
+    if step_row is None:
+        return None
+    return int(step_row.task_run_id)
+
+
+def settle_awaiting_confirm(
+    db: Session,
+    *,
+    user_id: int,
+    token: str,
+    event: LoopEvent,
+    result: str,
+) -> int | None:
+    """Move one awaiting_confirm call to cancelled or expired. Caller commits."""
+    key = str(token or "").strip()
+    if not key:
+        return None
+    call_row = (
+        db.query(ToolCall)
+        .filter(ToolCall.user_id == user_id, ToolCall.claim_token == key)
+        .with_for_update()
+        .one_or_none()
+    )
+    if call_row is None or call_row.state != CallState.AWAITING_CONFIRM.value:
+        return None
+    step_row = db.get(TaskStep, call_row.task_step_id)
+    if step_row is None:
+        return None
+    job = (
+        db.query(TaskRun)
+        .filter(TaskRun.id == step_row.task_run_id, TaskRun.user_id == user_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if job is None or job.status not in {"running", "waiting_person", "waiting_resource"}:
+        return None
+    memory = _as_step(step_row, _call_rows(db, step_row.id))
+    try:
+        step = apply(memory, event, call_id=call_row.tool_call_id)
+    except IllegalPhase:
+        return None
+    target = _call_by_id(step, call_row.tool_call_id)
+    call_row.state = target.state.value
+    call_row.result = result
+    _store_phase(db, step_row, step.phase)
+    task_run.touch_progress(db, user_id=job.user_id, generation=int(job.generation))
+    _apply_confirm_due(db, job, step)
+    return int(job.id)
+
+
+def expire_due_confirm_claims(db: Session, *, now: datetime | None = None) -> tuple[int, ...]:
+    """Mark overdue open claims expired and close matching awaiting_confirm calls."""
+    stamp = now or _now()
+    tokens = tuple(
+        str(row[0])
+        for row in (
+            db.query(ScheduleConfirmClaim.token)
+            .filter(
+                ScheduleConfirmClaim.status == "open",
+                ScheduleConfirmClaim.expires_at.isnot(None),
+                ScheduleConfirmClaim.expires_at <= stamp,
+            )
+            .all()
+        )
+    )
+    woken: list[int] = []
+    for token in tokens:
+        begin_immediate(db)
+        claim = (
+            db.query(ScheduleConfirmClaim)
+            .filter(ScheduleConfirmClaim.token == token)
+            .with_for_update()
+            .one_or_none()
+        )
+        if (
+            claim is None
+            or claim.status != "open"
+            or claim.expires_at is None
+            or claim.expires_at > stamp
+        ):
+            db.rollback()
+            continue
+        claim.status = "expired"
+        task_id = settle_awaiting_confirm(
+            db,
+            user_id=int(claim.user_id),
+            token=token,
+            event=LoopEvent.EXPIRE,
+            result=_OUTCOME_TEXT["expire"],
+        )
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            continue
+        if task_id is not None:
+            woken.append(task_id)
+    return tuple(woken)
+
+
 def note_confirmed(db: Session, *, user_id: int, token: str) -> None:
     key = str(token or "").strip()
     if not key:
@@ -1225,8 +1359,9 @@ def _save_final(
         reasoning_content=turn.reasoning if isinstance(turn.reasoning, str) else "",
     )
     db.add(row)
-    _write_answer(db, job.session_id, message_id, turn.content or "")
-    _note(db, job, "message", turn.content or "")
+    visible = _visible_turn_content(turn.content or "")
+    _write_answer(db, job.session_id, message_id, visible)
+    _note(db, job, "message", visible)
     task_run.touch_progress(db, user_id=job.user_id, generation=job.generation)
     from app.services.task_images import mark_pending_delete
 
@@ -1672,6 +1807,43 @@ def _call_by_id(step: Step, tool_call_id: str) -> Call:
         if call.tool_call_id == tool_call_id:
             return call
     raise IllegalPhase()
+
+
+def _visible_turn_content(content: str) -> str:
+    from app.agents.repetition_guard import visible_repetition_placeholder
+
+    return visible_repetition_placeholder(content)
+
+
+def _unexecuted_turn_reason(turn: ModelTurn, seq: int) -> str | None:
+    if not turn.tool_calls:
+        return None
+    if turn.finish == "length":
+        return LENGTH_TRUNCATED
+    from app.core.config import settings
+
+    if seq >= int(settings.job_max_steps):
+        return BUDGET_REJECTED
+    return None
+
+
+def _reject_saved_calls(
+    db: Session,
+    step_row: TaskStep,
+    turn: ModelTurn,
+    step: Step,
+    reason: str,
+) -> Step:
+    memory = step
+    for spec in turn.tool_calls:
+        memory = apply(memory, LoopEvent.DENY, call_id=spec.id)
+    rows = {row.tool_call_id: row for row in _call_rows(db, step_row.id)}
+    for call in memory.calls:
+        row = rows[call.tool_call_id]
+        row.state = call.state.value
+        row.result = reason
+    step_row.phase = memory.phase.value
+    return memory
 
 
 def _next_seq(db, task_run_id: int) -> int:

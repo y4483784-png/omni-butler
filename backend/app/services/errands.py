@@ -244,7 +244,7 @@ def _reconcile(db: Session, user_id: int, token: str, order: ErrandOrder) -> dic
         raise ErrandClosed(409, CONFIRM_DETAIL["unknown"])
     existing = _record(db, user_id, armed)
     if existing is not None:
-        finish_confirm(db, token)
+        _note_and_wake(db, user_id, token)
         return _ok(existing.order_id, armed)
     try:
         found = _lookup(db, order, armed)
@@ -259,8 +259,16 @@ def _reconcile(db: Session, user_id: int, token: str, order: ErrandOrder) -> dic
 
 def _save(db: Session, user_id: int, token: str, order: ErrandOrder, armed: str, order_id: str) -> dict:
     _insert_record(db, user_id, armed, order.merchant_key, order_id)
-    finish_confirm(db, token)
+    _note_and_wake(db, user_id, token)
     return _ok(order_id, armed)
+
+
+def _note_and_wake(db: Session, user_id: int, token: str) -> None:
+    from app.services.loop_round import note_confirmed, wake_confirmed_job
+
+    note_confirmed(db, user_id=user_id, token=token)
+    finish_confirm(db, token)
+    wake_confirmed_job(db, user_id=user_id, token=token)
 
 
 def _ok(order_id: str, armed: str) -> dict:
