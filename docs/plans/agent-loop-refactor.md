@@ -72,6 +72,9 @@ claim 现在的状态是 `open`、`unknown`、`written`、`cancelled`。过期�
 | `length` 已经进入 `ToolRoundEnd.finish` | `llm.py` 787 到 828 在作业流里对 `length` 直接抛错 | 第一阶段先让作业流交出 `finish="length"`，再拒绝执行截断调用 |
 | 确认后等待只发生在日历卡 | 邮件和跑腿确认也不立刻派发，还要等 `reconcile_parked_writes` | 第一阶段让邮件和跑腿确认也立刻记结果并派发 |
 | 停止按钮会停掉作业 | 停止只 abort 前台 SSE，并停前台 turn。作业继续 | 第二阶段的停止要停掉该会话打开的作业。第三阶段停止会话循环 |
+| 重复检测从 400 字开始截流 | `is_repetition_dominated` 在短于 400 字时直接返回假。直播流由 `RunawayStreamWatch` 从 `STOP_PATH_MIN_CHARS = 16000` 才开始检查（163 到 194）。完整 `stop` 回答也要达到 16000 字才丢弃（`turn_final_response.py` 352 到 356）。硬停止在 `is_runaway_repetition` 为真时写占位句（`turn_api_call.py` 201 到 206）。这条路径从 400 字起就可以命中 | 直播流和完整 `stop` 回答按 16000 字门槛移植。硬停止命中 `is_runaway_repetition` 时写占位句。400 字是内部谓词的下限 |
+| OpenCode 排空循环在 `runner/index.ts` | `runner/index.ts` 只定义 `reach`（42 到 45）。按 `reach` 取件的循环在 `runner/llm.ts` 102、121、237 到 241 | 第二阶段按 `runner/llm.ts` 的取件循环移植 |
+| Pi 增量工具声明要接到请求上 | `declareToolChanges`（342 到 372）把工具差写进转录。本仓库 `llm.py` 434 每次发送完整 `tools` 列表 | 第四阶段冻结完整工具表的顺序。请求仍发送完整 `tools[]` |
 
 ## 3. 已定决策
 
@@ -152,9 +155,9 @@ claim 在第一阶段增加状态 `expired`。现有唯一索引只覆盖 `open`
 
 | 机制 | 上游文件 | 要移植的函数和不变式 | 落入 Omni-Butler |
 | --- | --- | --- | --- |
-| 重复检测 | Hermes `agent/repetition_guard.py` | `_REPEAT_WINDOW = 60`（19）。`MIN_FRAGMENT_LENGTH = 400`（17）。`_MIN_REPEAT_COUNT = 5`（21）。`_DOMINANCE_RATIO = 0.5`（23）。`is_repetition_dominated`（53）。`_window_count_dominated`（73）。`_periodic_run_dominated`（87）。`is_runaway_repetition`（141）。占位句 `REPETITION_LOOP_INTERRUPTED`（29），原文是 `[the reply degenerated into a repetition loop and was interrupted]` | 新文件 `backend/app/agents/repetition_guard.py`。算法按函数直译。占位句对用户可见文本用中文“回复陷入重复，已中断。”，模型侧保留英文原句。`job_body._stream_turn` 在流式增量和回合结束时调用 |
+| 重复检测 | Hermes `agent/repetition_guard.py` | `_REPEAT_WINDOW = 60`（19）。`MIN_FRAGMENT_LENGTH = 400`（17）。`_MIN_REPEAT_COUNT = 5`（21）。`_DOMINANCE_RATIO = 0.5`（23）。`STOP_PATH_MIN_CHARS = 16000`（46）。`_STREAM_TAIL_CHARS = 64000`（50）。`is_repetition_dominated`（53）。`_window_count_dominated`（73）。`_periodic_run_dominated`（87）。`is_runaway_repetition`（141）。`RunawayStreamWatch`（163 到 194）第一次检查在 16000 字，之后间隔加倍，每次只看尾部。占位句 `REPETITION_LOOP_INTERRUPTED`（29），原文是 `[the reply degenerated into a repetition loop and was interrupted]`。长度续写前用 `is_repetition_dominated`（`turn_truncation.py` 260）。硬停止用 `is_runaway_repetition`，没有 16000 字下限（`turn_api_call.py` 201） | 新文件 `backend/app/agents/repetition_guard.py`。算法按函数直译。占位句对用户可见文本用中文“回复陷入重复，已中断。”，模型侧保留英文原句。`job_body._stream_turn` 对可见文本和思考文本各建一个 `RunawayStreamWatch`。回合以 `stop` 结束且全文不少于 16000 字时，再跑一次 `is_runaway_repetition`。硬停止时若可见文本已是 runaway，落库占位句。若第一阶段做文本续写，续写前先跑 `is_repetition_dominated` |
 | 截断工具调用 | Pi `packages/agent/src/agent-loop.ts` | `runLoop` 在 `stopReason === "length"` 时调用 `failToolCallsFromTruncatedMessage`（276 到 279）。该函数不执行工具，给每个调用写错误结果，并允许循环继续（488 到 513）。参数即使能解析也不执行 | 先改 `llm.py`，让作业流在 `length` 时交出 `ToolRoundEnd(finish="length")`，不要抛 `LLMStructuredError`。`save_turn` 在 `turn.finish == "length"` 且存在 `tool_calls` 时，仍先保存调用，但直接把每条标 `rejected`，`result` 写明输出达到长度上限、参数可能不完整、需要重发。不调用 `_invoke` |
-| 步数收束 | nanobot `nanobot/agent/runner.py` | `max_iterations`（156）。`finalize_on_max_iterations`（172）。`_finalize_budget_exhausted`（1628）。`_try_finalize_after_max_iterations`（1675）在预算用尽后再做一次不带工具的收束请求 | `job_max_steps=15`。`_next_seq` 得到 14 时，在请求消息末尾追加收束提示，仍允许工具。得到 15 时不再开放新工具，只允许最终文字。超过 15 则走收束，不静默停住 |
+| 步数收束 | nanobot `nanobot/agent/runner.py` | `max_iterations`（156）。`finalize_on_max_iterations`（172）。`_finalize_budget_exhausted`（1628）。`_try_finalize_after_max_iterations`（1675）在预算用尽后再做一次不带工具的收束请求。收束请求不调用 `_drain_session_inputs`。测试 `test_runner_injections.py` 1477 到 1494 证明最后一轮之后到达的 follow-up 不进入收束请求。`followup_requested`（1596）可以让同一轮在 `max_iterations` 之后继续 | `job_max_steps=15`。`_next_seq` 得到 14 时，在请求消息末尾追加收束提示，仍允许工具。得到 15 时不再开放新工具，只允许最终文字。超过 15 则走收束，不静默停住。本仓库把 15 当作这一轮的硬上限。收束后若还有 follow-up，另开一轮 |
 | 长度恢复 | nanobot `runner.py` 692 到 708，`_MAX_LENGTH_RECOVERIES = 3`（126） | 文本被 `length` 截断时可以续写，最多 3 次。截断的工具调用不执行 | 第一阶段只采用不执行截断工具。文本续写若要做，放在第 15 步收束同一处，且计入步数。不在第一阶段做无限续写 |
 | 确认后继续 | 无直接上游。现有 `note_confirmed` 已写结果 | 保持 `_record_outcome` 和 `_apply_confirm_due` | 确认事务提交成功后立刻 `dispatch_task`。`note_confirmed` 自己不提交，所以派发放在提交之后。第一阶段还没有门铃 |
 
@@ -168,10 +171,10 @@ Hermes `agent/turn_retry_state.py` 是单次模型调用的一次性恢复开关
 
 | 机制 | 上游文件 | 要移植的函数和不变式 | 落入 Omni-Butler |
 | --- | --- | --- | --- |
-| 门铃四态 | OpenCode `packages/core/src/session/doorbell.ts` | `ring`（43）、`peek`（52）、`take`（64）、`claimAndTake`（80）、`silence`（96）、`abandon`（105）、`listRinging`（114）。注释 23 到 28 行要求这些写操作和认领在同一事务里完成。崩溃后要么留下认领，要么留下响铃 | 新文件 `backend/app/services/session_doorbell.py`。SQL 用现有 `begin_immediate`。`sessions.doorbell` 和 `sessions.loop_suspended_at` 对应 `doorbell` 和 `time_suspended`。本仓库没有 OpenCode 的 `revert`，`peek` 不移植静音条件 |
-| 按会话串行 | OpenCode `packages/core/src/session/run-coordinator.ts` | 一次执行是一个 key 的忙碌期。门铃记录还需要一次排空。排空后再看门铃，决定是否再来一次（注释 61 到 67） | `dispatch_task` 仍是执行入口。叫醒方先 `ring`，再 `dispatch_task`。循环在 `_drive_held` 返回前 `take`。若门铃又响，再派发一次 |
-| 转向与排队 | OpenCode `packages/core/src/session/inbox.ts` `plan`（567 到 579）和 `runner/index.ts` `reach`（42 到 45）。实际排空调用在 `execution.ts` 278 | 步骤边界只取 steer。空闲边界才取 queue 头。有 steer 时不取 queue | 新文件 `backend/app/services/session_inbox.py`。`kind` 用 `steer` 和 `followup`。`_drive_held` 在再次请求模型前按 `reach` 取件 |
-| 双队列 | Pi `agent-loop.ts` 184 到 185、304 到 316 | 内环先消化 steering。内环结束后才取 follow-up。有 follow-up 则继续外环。转向不打断正在执行的工具批 | 与上一行同一套收件箱。不要做第二套内存队列 |
+| 门铃四态 | OpenCode `packages/core/src/session/doorbell.ts` | `ring`（43）、`peek`（52）、`take`（64）、`claimAndTake`（80）、`silence`（96）、`abandon`（105）、`listRinging`（114）。注释 27 到 29 行写明这些是平语句。调用方把 `take` 和 `claimAndTake` 放进自己的事务。崩溃后要么留下认领，要么留下响铃 | 新文件 `backend/app/services/session_doorbell.py`。SQL 用现有 `begin_immediate`。`sessions.doorbell` 和 `sessions.loop_suspended_at` 对应 `doorbell` 和 `time_suspended`。`claimAndTake` 只改这两列。`task_runs` 的租约和 `exec_token` 仍由现有 `dispatch_task` 认领。本仓库没有 OpenCode 的 `revert`，`peek` 不移植静音条件 |
+| 按会话串行 | OpenCode `packages/core/src/session/run-coordinator.ts` 和 `execution.ts` 38 到 43 | 一次执行是一个 key 的忙碌期。门铃记录还需要一次排空。排空后再 `take`，决定是否再来一次（`run-coordinator.ts` 130 到 148）。`wake` 先 `ring` 再 `poke`。`poke` 自己不响铃。准入事务里已经 `ring` 过的调用方只 `poke` | `dispatch_task` 只做 poke。事实来源是收件箱和门铃。叫醒方先在同一事务里写入收件箱并 `ring`，提交后再 `dispatch_task`。每次排空结束后 `take`。若取到再次响铃，同一忙碌期再排一次。Celery 任务丢失时，看门狗靠响铃或未释放的 `loop_suspended_at` 回收 |
+| 转向与排队 | OpenCode `packages/core/src/session/inbox.ts` `plan`（567 到 579）、`runner/index.ts` `reach`（42 到 45）、`runner/llm.ts` 102、121、237 到 241 | `runner/index.ts` 只定义 `reach`。真正按 `reach` 取件的循环在 `runner/llm.ts`。`Continue` 且非进入时 reach 为 `steer`。空闲或新进入且 `promotable` 为 `input` 时才取一条 queue。有 steer 时不取 queue。本仓库没有 OpenCode 的 compaction 和 move 控制项，reach 收成 steer 与 input 两档 | 新文件 `backend/app/services/session_inbox.py`。`kind` 用 `steer` 和 `followup`。`_drive_held` 在再次请求模型前按 `reach` 取件。收件箱写入后响铃。步骤边界仍不取 follow-up。循环已经结束时，这次响铃启动下一次排空 |
+| 双队列 | Pi `agent-loop.ts` 184 到 185、304 到 316 | 内环先消化 steering。内环结束后才取 follow-up。有 follow-up 则继续外环。转向不打断正在执行的工具批。Pi 默认队列模式是 `one-at-a-time`（`agent.ts` 260 到 261） | 与上一行同一套收件箱。一次边界取走当前全部 pending steer，对齐 OpenCode `plan`。follow-up 一次只取一条。收件箱落在数据库里 |
 | 有界排空 | nanobot `pending_inputs.py` `drain`（18 到 41） | 一次取出当前队列快照。`prepare` 返回 `None` 时停止，未消费的放回 | 收件箱一次边界按 `plan` 取出的那一批处理。处理失败的行保持 `pending`，不丢 |
 | 转向回执 | OpenClaw `src/worker/embedded-agent-steering.ts` 和 `packages/gateway-protocol/src/schema/worker-turn-steer.ts` 65 到 74 | 回执状态只有 `queued`、`refused`、`withdrawn`、`not_withdrawn`。提示打开前到达的转向先持有，打开后送入。停止时未消费的转向报 `refused` 或 `withdrawn` | 收件箱 `receipt` 列保存这四个值。循环活跃时写入 steer，并返回 `receipt=queued`。硬停止把尚未提升的 steer 标 `cancelled`，回执 `withdrawn` |
 | 结构化步骤结果 | OpenCode `runner/step.ts` `Outcome`（22 到 34） | `Completed`、`Retry`、`OutputLimit`、`Compacted` 等是步骤的返回值 | 第一阶段先让 `_drive_held` 使用内部结果 `continue`、`wait`、`complete`、`output_limit`、`repeat_abort`。第二阶段不新增另一套名字 |
@@ -186,7 +189,7 @@ OpenCode `session_inbox` 表在 `packages/core/src/session/sql.ts` 138 到 161�
 | --- | --- | --- |
 | 会话绑定的持久循环 | OpenCode `run-coordinator.ts`、`runner/index.ts` | 一个 `session_id` 同时只有一个 drain。聊天请求不再自己跑模型 |
 | 转向回执生命周期 | OpenClaw `embedded-agent-steering.ts` `runSteerableWorkerPrompt`（136） | 循环结束时结算未消费转向。硬停止丢弃它们。普通结束把未消费转向交回，或提升为 follow-up。采用 OpenClaw 的规则，用户硬停止不把已承认的转向再交给模型 |
-| 有进展才重置的重试预算 | OpenClaw `src/agents/embedded-agent-runner/run/retry-budget.ts` | `recordRunModelProgress`（22 到 23）把计数收成 1。`progress_continuation` 把计数减一（26 到 29）。`recovery` 消耗预算。第三阶段若模型调用失败，按这个预算重试 |
+| 有进展才重置的重试预算 | OpenClaw `src/agents/embedded-agent-runner/run/retry-budget.ts` 和 `run/helpers.ts` `resolveMaxRunRetryIterations`（55 到 59） | `attemptsDispatched` 只增不减。`beginRunAttempt`（17 到 19）同时增加两个计数。`recordRunModelProgress`（22 到 23）把 `attemptsCounted` 收成 1。`progress_continuation` 把计数减一（26 到 29）。`recovery` 不退还计数。上限是 `min(160, max(32, 24 + max(1, profileCount) * 8))`。本仓库一次循环只有一个模型配置，所以上限取 32 |
 
 ### 5.4 第四阶段用到的上游
 
@@ -195,6 +198,7 @@ OpenCode `session_inbox` 表在 `packages/core/src/session/sql.ts` 138 到 161�
 | 读并行、写独占 | Codex `codex-rs/core/src/tools/parallel.rs` | `parallel_execution: RwLock`（59）。`tool_supports_parallel` 为真时取读锁（347 到 350），否则取写锁（354 到 357）。多个读可以同时持有读锁。写要等所有读结束，并挡住后来的读。并行资格来自工具自己的 `supports_parallel_tool_calls` | `_one_pass` 对同一 `task_steps` 行里尚未终态的调用做调度。每个调用仍各自 `begin_read`、`_invoke`、`save_read_result`。并行只改变等待关系，不合并账本。本仓库用显式名单决定谁能并行 |
 | 同路径写串行 | Pi `packages/coding-agent/src/core/tools/file-mutation-queue.ts` `withFileMutationQueues`（47 到 88） | 同一文件的修改按请求顺序排队。不同文件仍可并行。路径键用真实路径，缺失时用规范化路径（20 到 29）。同仓库还有一份 `packages/durable/src/tools/file-mutation-queue.ts`，算法不同，不移植那一份 | 只用于 `write_file` 和 `patch`。这两类在本仓库还要确认卡，确认前不会执行。队列用在确认之后的真正写入。读文件不加这把锁 |
 | 冻结工具顺序 | Hermes `agent/tool_snapshot.py` | `persist_agent_tool_names`（218 到 239）把当时的工具定义写入会话。`preserve_prefix` 时旧工具保持原槽位，新工具追加在尾部（141 到 148）。`check_fn` 抖动不改变已发送前缀 | `sessions.tool_names` 存第一次发出的模型侧工具名数组。`job_tools` 按该数组排序。`web_constraint` 从 allow 变 forbid 时，可以去掉 `web` 和 `web_fetch`，其余名字顺序不变。新工具只追加 |
+| 增量工具声明 | Pi `packages/agent/src/agent-loop.ts` `declareToolChanges`（342 到 372） | 每次请求前把可执行工具集和转录里已声明工具的差写成 `toolsAdded` 和 `toolsRemoved`。回放这些差必须还原出当前工具集。定义变更按先删后加处理 | 本仓库作业请求在 `llm.py` `_build_job_request` 里每次放入完整 `tools` 列表（434）。`job_tools`（`loop_round.py` 231）每次现算整表。第四阶段继续每次发送完整 `tools[]`，顺序按 Hermes 冻结。`web_constraint` 隐藏工具时，发送剩余工具的完整定义，并保持相对顺序 |
 | 后台压缩 | Codex `codex-rs/core/src/session/async_compaction.rs` | `maybe_start`（61）在达到阈值百分比后启动投机压缩。`take_ready`（163）只在 `history_version` 仍匹配时采用结果（181）。`wait_for_pending`（185）在真正需要时再等。失败只丢弃，不打断前台（153 到 156）。Codex 默认阈值是 65（`config/mod.rs` 262） | `summary.py` 增加后台任务。阈值沿用本仓库已有的 `context_compact_ratio`，默认 0.85，不另造一个 80。压缩结果写入 `sessions.context_summary` 前，核对 `context_summary_upto_message_id` 没有被更新的消息超过。对不上就丢弃 |
 
 `prompt_cache_boundary.py` 不在第四阶段实现清单里。本仓库聊天走 DeepSeek 兼容接口，没有 Anthropic cache breakpoint。工具顺序冻结已经覆盖本阶段要的缓存稳定性。
@@ -232,12 +236,12 @@ release
 - [ ] 改 `backend/app/tasks/job_body.py`。`_drive_held` 在请求模型前读取已完成步数。下一步序号为 14 时注入收束提示。序号为 15 时做最后一轮。再往后不再开新步，改为收束结束。
 - [ ] 改 `backend/app/services/loop_round.py` `save_turn`。`finish == "length"` 且有工具调用时，保存后立即把这些调用标 `rejected`，不进入 `_one_pass` 的执行。
 - [ ] 新增 `backend/app/agents/repetition_guard.py`，按第 5.1 节移植 Hermes 函数。
-- [ ] 改 `backend/app/tasks/job_body.py` `_stream_turn`。可见文本和思考文本分别做重复检测。命中后停止继续写入循环文本，最终内容改成占位句。
+- [ ] 改 `backend/app/tasks/job_body.py` `_stream_turn`。可见文本和思考文本分别交给 `RunawayStreamWatch`。未满 16000 字不截流。命中后停止继续写入循环文本，最终内容改成占位句。回合以 `stop` 结束且全文不少于 16000 字时，再跑一次 `is_runaway_repetition`。硬停止时若可见文本已是 runaway，落库占位句。
 - [ ] 改 `.env.example`，写上 `JOB_MAX_STEPS=15`。
 - [ ] 改 `verification/loop/Loop.tla`、`verification/loop/check.py`、`.github/workflows/loop-tla.yml`。
 - [ ] 新增或扩展测试，包括 `backend/tests/test_loop_round.py`、`backend/tests/test_schedule_confirm_claims.py`、`backend/tests/test_watchdog.py`、`backend/tests/test_loop_job.py`、`backend/tests/test_loop_model.py`、`backend/tests/test_mail_entry.py`、`backend/tests/test_errands.py`。新增 `backend/tests/test_repetition_guard.py`。
 
-**收束提示。** 第 14 步追加一条用户侧系统说明，大意是步数即将用尽，先给出目前能确定的结论，不要再开新的写入。第 15 步若模型仍返回工具调用，按现有拒绝路径记下，然后用已有工具结果做一次不带工具的收束。这是 nanobot `_try_finalize_after_max_iterations` 的收束。作业留下总结后结束。
+**收束提示。** 第 14 步追加一条用户侧系统说明，大意是步数即将用尽，先给出目前能确定的结论，不要再开新的写入。第 15 步若模型仍返回工具调用，按现有拒绝路径记下，然后用已有工具结果做一次不带工具的收束。这是 nanobot `_try_finalize_after_max_iterations` 的收束。作业留下总结后结束。nanobot 的收束请求不排空收件箱。第二阶段若收束时还有 follow-up，收束结束后再按空闲边界取一条，另开一轮。follow-up 留在收件箱里，等这一轮收束结束。
 
 **明确不做。**
 
@@ -257,11 +261,11 @@ release
 - [ ] 把一张卡的 `expires_at` 拨到过去，下一轮 `run_sweep` 后 claim 是 `expired`，调用是 `expired`，模型下一轮能看到“已过期”。
 - [ ] 人为让模型连续返回工具调用，第 14 步请求里有收束提示，第 15 步之后作业结束并留下总结。
 - [ ] 模型以 `length` 结束且带工具调用时，这些调用是 `rejected`，没有 `begin_read`。
-- [ ] 人为重复超过 400 字且 60 字窗口占一半以上时，落库内容是占位句。
+- [ ] 直播流重复超过 16000 字且 60 字窗口占一半以上时，落库内容是占位句。完整 `stop` 回答短于 16000 字时保持原样。硬停止时，已判定 runaway 的可见文本落成占位句。
 
 **验证，单元。**
 
-- [ ] `test_repetition_guard.py` 覆盖短于 400 字不触发、60 字窗口重复达到阈值触发、占位句不含原文。
+- [ ] `test_repetition_guard.py` 覆盖短于 400 字的内部谓词不触发、直播流未满 16000 字不截流、满 16000 字且 60 字窗口重复达到阈值触发、硬停止时 runaway 文本写成占位句、占位句不含原文。
 - [ ] `test_loop_model.py` 或同等测试覆盖作业流在 `length` 时交出 `ToolRoundEnd`，不再抛错。
 - [ ] `test_loop_round.py` 覆盖取消确认后调用变为 `cancelled`，过期后变为 `expired`。
 - [ ] `test_loop_job.py` 覆盖 `length` 不执行，以及第 15 步收束。
@@ -294,7 +298,7 @@ release
 - [ ] 改 `backend/app/core/db.py` 的 SQLite 和 Postgres 补列路径，让未跑 Alembic 的本地库也能补上新列。新表由 `create_all` 创建。
 - [ ] 新增 `backend/app/services/session_doorbell.py`。
 - [ ] 新增 `backend/app/services/session_inbox.py`。
-- [ ] 改 `backend/app/services/resume.py`。对外叫醒改为 `ring` 加 `dispatch_task`。`dispatch_task` 成功认领后 `claimAndTake`。
+- [ ] 改 `backend/app/services/resume.py`。对外叫醒改为先在调用方事务里 `ring`，提交后再 `dispatch_task`。`dispatch_task` 成功拿到 `task_runs` 租约后，在同一事务里对会话做 `claimAndTake`，写入 `loop_suspended_at` 并清掉门铃。`dispatch_task` 只负责 poke。每次 `_drive_held` 排空结束后 `take`。若取到再次响铃，再排一次。
 - [ ] 改确认叫醒、`backend/app/services/desktop_work.py`、`backend/app/services/local_action.py`、`backend/app/services/desktop_devices.py`。这些路径改为响门铃再派发。
 - [ ] 改 `backend/app/api/chat.py`。当该会话已有打开的 `kind=job` 时，新消息写入 `session_inbox`，`kind=steer`，不再调用 `apply_intent` 去拼接 `goal`。分类器本阶段仍可决定 `cancel` 和 `ask`，但 `supplement` 和 `redirect` 不再拼 `goal`。若当时有打开的读调用且尚未 `effect_ack_at`，只入队，不抢持有者。
 - [ ] 改 `backend/app/tasks/job_body.py` `_drive_held` 和 `_transcript`。请求模型前按 OpenCode `reach` 取收件箱。有 steer 就提升为下一步用户输入。没有 steer 且循环本会结束时，再取一条 follow-up。转录不再只读拼接后的 `goal`。
@@ -345,10 +349,11 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 
 **取件规则。** 按 OpenCode `plan` 和 Pi 的内外环。
 
-1. 先取所有仍为 `pending` 的 `steer`，按 `enqueued_seq`。
-2. 步骤尚未结束时，不取 `followup`。
+1. 先取所有仍为 `pending` 的 `steer`，按 `enqueued_seq`。Pi 默认一次只取一条。本计划按 OpenCode `plan` 一次取完全部 steer。
+2. 步骤尚未结束时，跳过 `followup`。
 3. 循环准备结束且没有 `steer` 时，只取一条 `followup`。
 4. 提升后状态改为 `promoted`。写入该步用户输入后改为 `consumed`。
+5. follow-up 写入后也响铃。步骤边界跳过它。循环已经结束时，这次响铃启动下一次排空。
 
 **前端。**
 
@@ -535,6 +540,7 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - 不把确认卡改成并行弹出多张互相覆盖的卡。同一批里多张确认卡仍按现有 `open_cards` 一次打开。
 - 不改日历墙钟和确认卡字段。
 - 不把 Hermes 的 Anthropic cache breakpoint 接到 DeepSeek 请求上。
+- 每次请求继续发送完整工具表。Pi 的 `toolsAdded` 和 `toolsRemoved` 留在上游对照里。
 
 **回滚。** 回退该 PR，并执行 `0030` 的 downgrade。调度回到逐条 `_one_pass`。
 
@@ -542,7 +548,7 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 
 - [ ] 同一轮里两个 `kb` 或 `web` 只读调用的开始时间重叠，两个结果都落库后才有下一次模型请求。
 - [ ] 同一轮里一个只读和一个写入确认同时出现时，写入确认不会和只读交叉执行。
-- [ ] 同一会话第二次请求的工具名顺序与第一次相同。
+- [ ] 同一会话第二次请求的工具名顺序与第一次相同。请求里仍是完整工具表，没有 `toolsAdded` 字段。
 - [ ] 长会话超过阈值后，摘要在后台更新，当前回答不被这次压缩堵住。
 
 **验证，单元。**
