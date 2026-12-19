@@ -56,7 +56,15 @@ claim 现在的状态是 `open`、`unknown`、`written`、`cancelled`。过期�
 
 `job_tools`（`loop_round.py` 231）每次按 `registry.model_rows` 的 `_ORDER` 现算工具表。`web_constraint=forbid` 时去掉 `web` 和 `web_fetch`。会话行没有冻结的工具顺序。
 
-上下文压缩在 `backend/app/agents/context/summary.py` `refresh_session_context`（91）。它在聊天回合结束后由 `chat.py` 调用。作业循环 `_request` 不走这条压缩。现有预算阈值是 `context_compact_ratio`，默认 0.85（`config.py` 113），环境变量是 `CONTEXT_COMPACT_RATIO`。
+前台回答的模型输入在 `chat.py` 683 到 693 组装。`_prepare_session_context`（162）按消息表读出此前的用户句和助手句。`load_memory_prompt`（`backend/app/services/memory.py` 621）取出长期记忆。`build_context`（`backend/app/agents/context/assembler.py` 90）生成 `answer_history`、来自 `sessions.context_summary` 的 `summary_block`、来自 `sessions.working_state` 的 `working_block`，以及 `memory_block`。`working_state` 由 `backend/app/agents/context/working_state.py` `load_working_state`（11）读出。`workflow.py` 在 705 和 729 调用 `compose_answer_messages`。`compose_answer_messages`（`assembler.py` 191）用 `inject_system_memory`（`memory.py` 632）写入记忆。
+
+回合结束后，若助手文本已落库且未停止，`chat.py` 在 generation 为 `completed` 时调用 `_remember_turn_isolated`（456）。该函数内部调用 `remember_from_turn`（1003 到 1013）。同一次收尾总是调用 `_refresh_context_isolated`（481）。收尾在 1015 到 1028 调用 `_refresh_context_isolated`。`remember_from_turn` 在 `status != "completed"` 时返回 0（`memory.py` 661 到 662）。
+
+后台作业转录是 `job_body.py` `_transcript`（469）。它从 `job.goal` 起笔，再追加该作业自己的工具步。它不读会话里更早的用户句和助手句，不读 `context_summary`，不读 `working_state`，也不读长期记忆。`wire_job_messages`（`llm.py` 380）只按已有 `role` 转发，不补系统提示。作业结束由 `commit_job_output`（44）写入助手消息。`job_body.py` 不调用 `remember_from_turn`，也不调用 `refresh_session_context`。
+
+上下文压缩在 `backend/app/agents/context/summary.py` `refresh_session_context`（91）。它在聊天回合结束后由 `chat.py` 调用。作业循环 `_request` 不走这条压缩。现有预算阈值是 `context_compact_ratio`，默认 0.85（`config.py` 113），环境变量是 `CONTEXT_COMPACT_RATIO`。第四阶段的后台压缩假定这条摘要路径还在。
+
+一条会话可以同时有多个打开的 `kind=job`。`enqueue_job`（`resume.py` 468）调用 `open_alongside`（`task_run.py` 359），`stop_others=False`。`_insert_running` 在停掉同会话未完成行时跳过 `kind=job`（288）。`open_jobs`（386）按 `generation` 列出同会话全部打开作业。分类器 `_resolve`（`dispatch.py` 136）在多个打开作业且没有 `target_generation` 时改成 `ask`。`apply_intent`（518）只改一个 `generation` 的 `goal`。
 
 ## 2. 对照简报后必须改掉的锚点
 
@@ -75,6 +83,8 @@ claim 现在的状态是 `open`、`unknown`、`written`、`cancelled`。过期�
 | 重复检测从 400 字开始截流 | `is_repetition_dominated` 在短于 400 字时直接返回假。直播流由 `RunawayStreamWatch` 从 `STOP_PATH_MIN_CHARS = 16000` 才开始检查（163 到 194）。完整 `stop` 回答也要达到 16000 字才丢弃（`turn_final_response.py` 352 到 356）。硬停止在 `is_runaway_repetition` 为真时写占位句（`turn_api_call.py` 201 到 206）。这条路径从 400 字起就可以命中 | 直播流和完整 `stop` 回答按 16000 字门槛移植。硬停止命中 `is_runaway_repetition` 时写占位句。400 字是内部谓词的下限 |
 | OpenCode 排空循环在 `runner/index.ts` | `runner/index.ts` 只定义 `reach`（42 到 45）。按 `reach` 取件的循环在 `runner/llm.ts` 102、121、237 到 241 | 第二阶段按 `runner/llm.ts` 的取件循环移植 |
 | Pi 增量工具声明要接到请求上 | `declareToolChanges`（342 到 372）把工具差写进转录。本仓库 `llm.py` 434 每次发送完整 `tools` 列表 | 第四阶段冻结完整工具表的顺序。请求仍发送完整 `tools[]` |
+| 普通结束把未消费转向提升为 follow-up | OpenClaw `runSteerableWorkerPrompt` 在提示关闭后把仍持有的转向报 `refused`（`embedded-agent-steering.ts` 116 到 126、171 到 173）。它不把这些转向改写成 follow-up | 硬停止撤回未消费转向。普通结束让未消费转向保持 `pending`，再响一次门铃，下一次排空仍按 steer 取走 |
+| 中途发送可以写成 follow-up | OpenCode 缺省 `delivery` 是 `steer`（`prompt.ts` 51）。Pi 流式期间 Enter 走 `streamingBehavior: "steer"`（`interactive-mode.ts` 3632 到 3637）。Pi 的 follow-up 要另按 `app.message.followUp`，缺省 `alt+enter`（`keybindings.ts` 68 到 70，`interactive-mode.ts` 4829 到 4834）。OpenClaw 的排队后续要另发 `/followup <message>`（`commands.ts` 166，`commands-followup.ts` 8 到 16），或把队列模式设成 `followup`（`normalize.ts` 11） | 本产品普通聊天发送只写 `steer`。四个阶段都不增加单独的排队动作 |
 
 ## 3. 已定决策
 
@@ -115,6 +125,8 @@ session_inbox
 `kind=steer` 对应 OpenCode 的 `delivery=steer`，也对应 Pi 的 steering。循环还在跑，或停在确认和桌面等待时，下一步边界只取 steer。
 
 `kind=followup` 对应 OpenCode 的 `delivery=queue`，也对应 Pi 的 follow-up。只有循环准备结束、收件箱里没有 steer 时，才取一条 follow-up 开下一轮。
+
+谁写入这两种 `kind`，见第 5.2 节的生产者规则。普通聊天发送不写 `followup`。
 
 门铃不另起一张表。它落在 `sessions` 上，对应 OpenCode `session_v2.doorbell` 和 `time_suspended`。
 
@@ -173,13 +185,22 @@ Hermes `agent/turn_retry_state.py` 是单次模型调用的一次性恢复开关
 | --- | --- | --- | --- |
 | 门铃四态 | OpenCode `packages/core/src/session/doorbell.ts` | `ring`（43）、`peek`（52）、`take`（64）、`claimAndTake`（80）、`silence`（96）、`abandon`（105）、`listRinging`（114）。注释 27 到 29 行写明这些是平语句。调用方把 `take` 和 `claimAndTake` 放进自己的事务。崩溃后要么留下认领，要么留下响铃 | 新文件 `backend/app/services/session_doorbell.py`。SQL 用现有 `begin_immediate`。`sessions.doorbell` 和 `sessions.loop_suspended_at` 对应 `doorbell` 和 `time_suspended`。`claimAndTake` 只改这两列。`task_runs` 的租约和 `exec_token` 仍由现有 `dispatch_task` 认领。本仓库没有 OpenCode 的 `revert`，`peek` 不移植静音条件 |
 | 按会话串行 | OpenCode `packages/core/src/session/run-coordinator.ts` 和 `execution.ts` 38 到 43 | 一次执行是一个 key 的忙碌期。门铃记录还需要一次排空。排空后再 `take`，决定是否再来一次（`run-coordinator.ts` 130 到 148）。`wake` 先 `ring` 再 `poke`。`poke` 自己不响铃。准入事务里已经 `ring` 过的调用方只 `poke` | `dispatch_task` 只做 poke。事实来源是收件箱和门铃。叫醒方先在同一事务里写入收件箱并 `ring`，提交后再 `dispatch_task`。每次排空结束后 `take`。若取到再次响铃，同一忙碌期再排一次。Celery 任务丢失时，看门狗靠响铃或未释放的 `loop_suspended_at` 回收 |
-| 转向与排队 | OpenCode `packages/core/src/session/inbox.ts` `plan`（567 到 579）、`runner/index.ts` `reach`（42 到 45）、`runner/llm.ts` 102、121、237 到 241 | `runner/index.ts` 只定义 `reach`。真正按 `reach` 取件的循环在 `runner/llm.ts`。`Continue` 且非进入时 reach 为 `steer`。空闲或新进入且 `promotable` 为 `input` 时才取一条 queue。有 steer 时不取 queue。本仓库没有 OpenCode 的 compaction 和 move 控制项，reach 收成 steer 与 input 两档 | 新文件 `backend/app/services/session_inbox.py`。`kind` 用 `steer` 和 `followup`。`_drive_held` 在再次请求模型前按 `reach` 取件。收件箱写入后响铃。步骤边界仍不取 follow-up。循环已经结束时，这次响铃启动下一次排空 |
+| 转向与排队 | OpenCode `packages/core/src/session/inbox.ts` `plan`（567 到 579）、`prompt.ts` 51、`runner/index.ts` `reach`（42 到 45）、`runner/llm.ts` 102、121、237 到 241 | `prompt.ts` 在调用方没给 `delivery` 时写成 `steer`。`SessionInbox.queue`（296 到 304）是把已有行改成 `queue` 的单独动作。`runner/index.ts` 只定义 `reach`。真正按 `reach` 取件的循环在 `runner/llm.ts`。`Continue` 且非进入时 reach 为 `steer`。空闲或新进入且 `promotable` 为 `input` 时才取一条 queue。有 steer 时不取 queue。本仓库没有 OpenCode 的 compaction 和 move 控制项，reach 收成 steer 与 input 两档 | 新文件 `backend/app/services/session_inbox.py`。`kind` 用 `steer` 和 `followup`。普通聊天写入只产生 `steer`。`_drive_held` 在再次请求模型前按 `reach` 取件。收件箱写入后响铃。步骤边界仍不取 follow-up。循环已经结束时，这次响铃启动下一次排空 |
+| follow-up 的单独动作 | Pi `packages/coding-agent/src/core/keybindings.ts` 68 到 70，`interactive-mode.ts` 3632 到 3637 和 4829 到 4834，`packages/agent/src/agent.ts` `steer`（313）和 `followUp`（318）。OpenClaw `src/tui/commands.ts` 166，`src/auto-reply/reply/commands-followup.ts` 8 到 16，`ui/src/lib/chat/follow-up-mode.ts` 39 | 流式期间 Enter 调用 `prompt(..., { streamingBehavior: "steer" })`。Alt+Enter 调用 `streamingBehavior: "followUp"`。`agent.steer` 和 `agent.followUp` 是两个入口。OpenClaw 普通发送在未改队列模式时落到 `steer`。`/followup <message>` 才写入排队后续 | 本产品聊天输入只有发送和停止。发送在循环打开时写 `steer`。不移植 Alt+Enter，不移植 `/followup`，也不增加排队按钮 |
 | 双队列 | Pi `agent-loop.ts` 184 到 185、304 到 316 | 内环先消化 steering。内环结束后才取 follow-up。有 follow-up 则继续外环。转向不打断正在执行的工具批。Pi 默认队列模式是 `one-at-a-time`（`agent.ts` 260 到 261） | 与上一行同一套收件箱。一次边界取走当前全部 pending steer，对齐 OpenCode `plan`。follow-up 一次只取一条。收件箱落在数据库里 |
 | 有界排空 | nanobot `pending_inputs.py` `drain`（18 到 41） | 一次取出当前队列快照。`prepare` 返回 `None` 时停止，未消费的放回 | 收件箱一次边界按 `plan` 取出的那一批处理。处理失败的行保持 `pending`，不丢 |
 | 转向回执 | OpenClaw `src/worker/embedded-agent-steering.ts` 和 `packages/gateway-protocol/src/schema/worker-turn-steer.ts` 65 到 74 | 回执状态只有 `queued`、`refused`、`withdrawn`、`not_withdrawn`。提示打开前到达的转向先持有，打开后送入。停止时未消费的转向报 `refused` 或 `withdrawn` | 收件箱 `receipt` 列保存这四个值。循环活跃时写入 steer，并返回 `receipt=queued`。硬停止把尚未提升的 steer 标 `cancelled`，回执 `withdrawn` |
 | 结构化步骤结果 | OpenCode `runner/step.ts` `Outcome`（22 到 34） | `Completed`、`Retry`、`OutputLimit`、`Compacted` 等是步骤的返回值 | 第一阶段先让 `_drive_held` 使用内部结果 `continue`、`wait`、`complete`、`output_limit`、`repeat_abort`。第二阶段不新增另一套名字 |
 
 OpenCode `session_inbox` 表在 `packages/core/src/session/sql.ts` 138 到 161。列是 `session_id`、`delivery`、`enqueued_seq`、`payload`。OpenCode 提升后删除该行。本仓库保留行并改 `status`，便于回执和审计。本仓库用整数主键，并加 `user_id` 以便行级安全。`delivery` 改名为 `kind`，取值按已定决策用 `steer` 和 `followup`。
+
+**生产者规则。**
+
+- 第二阶段，会话已有打开的 `kind=job` 时，`POST /api/chat` 写入 `kind=steer`。
+- 第三阶段，空闲发送和循环进行中的发送都写入 `kind=steer`。空闲发送用这条 steer 启动循环。
+- 普通聊天发送不写 `kind=followup`。本产品没有 Pi 的 Alt+Enter，没有 OpenCode 的 queue 切换，也没有 OpenClaw 的 `/followup`（`commands.ts` 166）。四个阶段不增加这个动作。
+- `kind=followup` 留在表和取件规则里，因为排空循环要移植 OpenCode `delivery=queue` 和 Pi follow-up 的停靠语义。测试可以插入 `followup` 行，证明步骤边界不取它、循环准备结束时只取一条。若库里已有 `followup` 行，排空仍按取件规则处理。
+- 未消费的 steer 在普通结束时保持 `steer`。不把它改写成 `followup`。
 
 ### 5.3 第三阶段用到的上游
 
@@ -188,7 +209,7 @@ OpenCode `session_inbox` 表在 `packages/core/src/session/sql.ts` 138 到 161�
 | 机制 | 上游 | 第三阶段怎么用 |
 | --- | --- | --- |
 | 会话绑定的持久循环 | OpenCode `run-coordinator.ts`、`runner/index.ts` | 一个 `session_id` 同时只有一个 drain。聊天请求不再自己跑模型 |
-| 转向回执生命周期 | OpenClaw `embedded-agent-steering.ts` `runSteerableWorkerPrompt`（136） | 循环结束时结算未消费转向。硬停止丢弃它们。普通结束把未消费转向交回，或提升为 follow-up。采用 OpenClaw 的规则，用户硬停止不把已承认的转向再交给模型 |
+| 转向回执生命周期 | OpenClaw `embedded-agent-steering.ts` `runSteerableWorkerPrompt`（136） | 提示关闭后到达的转向报 `refused`（171 到 173）。`end` 把仍持有的转向报 `refused`（116 到 126）。硬停止路径把未取走的转向报 `withdrawn`（240 到 249）。OpenClaw 不把未消费转向改写成 follow-up | 硬停止把尚未提升的 steer 标 `cancelled`，回执 `withdrawn`。普通结束让未消费转向保持 `pending`，再响门铃，下一次排空仍按 steer 取走 |
 | 有进展才重置的重试预算 | OpenClaw `src/agents/embedded-agent-runner/run/retry-budget.ts` 和 `run/helpers.ts` `resolveMaxRunRetryIterations`（55 到 59） | `attemptsDispatched` 只增不减。`beginRunAttempt`（17 到 19）同时增加两个计数。`recordRunModelProgress`（22 到 23）把 `attemptsCounted` 收成 1。`progress_continuation` 把计数减一（26 到 29）。`recovery` 不退还计数。上限是 `min(160, max(32, 24 + max(1, profileCount) * 8))`。本仓库一次循环只有一个模型配置，所以上限取 32 |
 
 ### 5.4 第四阶段用到的上游
@@ -300,11 +321,11 @@ release
 - [ ] 新增 `backend/app/services/session_inbox.py`。
 - [ ] 改 `backend/app/services/resume.py`。对外叫醒改为先在调用方事务里 `ring`，提交后再 `dispatch_task`。`dispatch_task` 成功拿到 `task_runs` 租约后，在同一事务里对会话做 `claimAndTake`，写入 `loop_suspended_at` 并清掉门铃。`dispatch_task` 只负责 poke。每次 `_drive_held` 排空结束后 `take`。若取到再次响铃，再排一次。
 - [ ] 改确认叫醒、`backend/app/services/desktop_work.py`、`backend/app/services/local_action.py`、`backend/app/services/desktop_devices.py`。这些路径改为响门铃再派发。
-- [ ] 改 `backend/app/api/chat.py`。当该会话已有打开的 `kind=job` 时，新消息写入 `session_inbox`，`kind=steer`，不再调用 `apply_intent` 去拼接 `goal`。分类器本阶段仍可决定 `cancel` 和 `ask`，但 `supplement` 和 `redirect` 不再拼 `goal`。若当时有打开的读调用且尚未 `effect_ack_at`，只入队，不抢持有者。
-- [ ] 改 `backend/app/tasks/job_body.py` `_drive_held` 和 `_transcript`。请求模型前按 OpenCode `reach` 取收件箱。有 steer 就提升为下一步用户输入。没有 steer 且循环本会结束时，再取一条 follow-up。转录不再只读拼接后的 `goal`。
+- [ ] 改 `backend/app/api/chat.py`。当该会话已有打开的 `kind=job` 时，新消息写入 `session_inbox`，`kind=steer`，不再调用 `apply_intent` 去拼接 `goal`。分类器本阶段仍可决定 `cancel` 和 `ask`，但 `supplement` 和 `redirect` 不再拼 `goal`。若当时有打开的读调用且尚未 `effect_ack_at`，只入队，不抢持有者。普通聊天发送不写 `kind=followup`。
+- [ ] 改 `backend/app/tasks/job_body.py` `_drive_held` 和 `_transcript`。只有该会话打开作业里 `generation` 最大的那一条可以取收件箱。请求模型前按 OpenCode `reach` 取收件箱。有 steer 就提升为下一步用户输入。没有 steer 且循环本会结束时，再取一条 follow-up。提升用 `pending` 到 `promoted` 的条件更新，同一行只能被一条作业改成功。转录不再只读拼接后的 `goal`。本阶段作业转录仍从该作业的 `goal` 和它自己的工具步起笔，会话级摘要和记忆留给第三阶段。
 - [ ] 改 `backend/app/tasks/watchdog_body.py`。`run_sweep` 先 `listRinging`，对响铃且未认领的会话派发。然后再做租约过期回收。60 秒不再是确认后的主路径。
 - [ ] 改 `frontend/src/composerImages.ts` `beginSend`。忙碌时只要有文本或图片，仍返回 claim。
-- [ ] 改 `frontend/src/components/ChatWindow.tsx`。会话有打开作业时，即使前台 SSE 已结束，输入框仍可发送转向。发送按钮和“停止”同时在。发送走转向。停止停掉该会话打开的作业，并撤回未消费转向。
+- [ ] 改 `frontend/src/components/ChatWindow.tsx`。会话有打开作业时，即使前台 SSE 已结束，输入框仍可发送转向。发送按钮和“停止”同时在。发送走转向。停止停掉该会话全部打开的 `kind=job`，并撤回未消费转向。
 - [ ] 改 `frontend/src/services/chatStream.ts` 和 `sessionWatch.ts`。转向请求不得 abort 正在进行的会话事件订阅。作业仍在跑时，页面继续订阅会话事件。
 - [ ] 改 `frontend/tests/composerImages.test.mjs`，并新增忙碌时可发送的测试。
 - [ ] 改 `verification/resume/Resume.tla`、`verification/resume/check.py`、`.github/workflows/resume-tla.yml`。
@@ -346,6 +367,17 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - 回执先放在 SSE `ack` 事件里，字段 `inbox_id`、`kind`、`receipt`。
 - 没有打开作业时，行为与第一阶段相同。
 - 前台回答已经结束、作业仍在跑时，新消息也走转向，不再要求用户等作业自己结束。
+- 普通聊天发送不写 `kind=followup`。
+
+**多作业时的转向消费者。** 第二阶段仍允许一条会话同时有多个打开的 `kind=job`，因为 `enqueue_job` 走 `open_alongside`，`_insert_running` 也不停掉已有作业。收件箱按会话存放。同一行只能有一个消费者。
+
+1. 消费者是该会话打开的 `kind=job` 里 `generation` 最大的那一条。
+2. 其他打开作业不读 `session_inbox`。
+3. 提升语句是 `UPDATE session_inbox SET status='promoted' WHERE id=? AND status='pending'`。第二条作业更新同一行时得到 0 行，不能再消费。
+4. 消费者作业结束时若还有 `pending` 行，且会话里还有打开作业，响门铃并派发新的最大 `generation` 作业。
+5. 最后一条打开作业准备结束时若还有 `pending` 的 steer，这条作业继续跑，不先标 `completed`。这是 Pi 在还有 steering 时继续内环的做法（`agent-loop.ts` 304 到 307）。
+6. 停止停掉该会话全部打开的 `kind=job`，并把未消费转向标 `cancelled`，回执 `withdrawn`。
+7. 第三阶段切换前先排空或关闭这些旧作业。切换后一条会话只有一条循环，收件箱只有这一个消费者。第 1 到第 5 条只覆盖第二阶段的多作业过渡。
 
 **取件规则。** 按 OpenCode `plan` 和 Pi 的内外环。
 
@@ -353,7 +385,7 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 2. 步骤尚未结束时，跳过 `followup`。
 3. 循环准备结束且没有 `steer` 时，只取一条 `followup`。
 4. 提升后状态改为 `promoted`。写入该步用户输入后改为 `consumed`。
-5. follow-up 写入后也响铃。步骤边界跳过它。循环已经结束时，这次响铃启动下一次排空。
+5. follow-up 写入后也响铃。步骤边界跳过它。循环已经结束时，这次响铃启动下一次排空。普通聊天发送不写 follow-up。测试插入的 follow-up 行仍走这五条。
 
 **前端。**
 
@@ -378,12 +410,14 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - [ ] 确认后不必等看门狗。门铃从响铃变成排空。
 - [ ] 流式输出期间可以打字并发送。停止按钮仍在。
 - [ ] 前台回答结束后，若作业仍在跑，仍可发送转向。
-- [ ] 点停止后，打开的作业停止，未消费的转向变成 `cancelled`，回执为 `withdrawn`。
+- [ ] 点停止后，该会话全部打开的作业停止，未消费的转向变成 `cancelled`，回执为 `withdrawn`。
+- [ ] 同一会话两条打开作业时，再发一句转向，只有 `generation` 较大的那条作业在后续步骤读到这句。另一条作业的转录里没有这句。
 
 **验证，单元。**
 
 - [ ] 门铃四态的单事务测试。同一会话连续 `ring` 两次，只保持一个响铃。排空中再 `ring`，结束后还能再派发一次。
-- [ ] 收件箱测试。步骤中途只提升 steer。结束后才提升 follow-up。
+- [ ] 收件箱测试。步骤中途只提升 steer。结束后才提升 follow-up。测试可以插入 `followup` 行。聊天发送路径的测试断言新行是 `steer`。
+- [ ] 同一会话两条打开作业时，只有最大 `generation` 的作业能把一行 steer 改成 `promoted`。第二条作业对同一行的条件更新得到 0 行。
 - [ ] `apply_intent` 的旧测试若仍覆盖 `goal` 拼接，改为断言收件箱，不再断言 `goal` 变长。`test_talk.py` 350 和 1016 现在断言拼接后的 `goal`。
 - [ ] 运行 `cd backend && python -m pytest tests/test_session_doorbell.py tests/test_session_inbox.py tests/test_talk.py tests/test_loop_job.py -q`。
 - [ ] 运行 `cd frontend && npm test`。
@@ -393,7 +427,8 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 
 - [ ] 发起一个会调用工具的作业。在它还在跑时再发“改成只要结论”。通过条件是第二句出现在会话里，作业后续步骤读到这句，`goal` 列保持原句。
 - [ ] 流式回答期间输入框可编辑。截图保存为 `loop2-steer-composer.png`。
-- [ ] 点停止。通过条件是作业停止，未发送的草稿还在。
+- [ ] 点停止。通过条件是该会话打开的作业都停止，未发送的草稿还在。
+- [ ] 同一会话先开两条作业，再发一句转向。通过条件是只有较新的那条作业后续读到这句。
 
 **验证，性能。**
 
@@ -414,11 +449,12 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 
 **文件。**
 
-- [ ] 改 `backend/app/api/chat.py`。删除 `_classify_talk`、`_apply_talk` 的分类分支。`POST /api/chat` 保存用户消息，写入收件箱，响门铃，派发，然后把会话事件和循环输出转到这次 SSE。
+- [ ] 改 `backend/app/api/chat.py`。删除 `_classify_talk`、`_apply_talk` 的分类分支。`POST /api/chat` 保存用户消息，写入 `kind=steer` 的收件箱行，响门铃，派发，然后把会话事件和循环输出转到这次 SSE。普通聊天发送不写 `kind=followup`。
 - [ ] 改 `backend/app/agents/dispatch.py`。删除 `classify_message`、`TalkReply`、`OpenJob`。`assign_turn` 若只被前台工作流使用，随工作流一起退出聊天路径。
 - [ ] 改 `backend/app/agents/workflow.py`。聊天路径不再调用 `run_agent_workflow`。评测若仍调用，先改 `backend/app/eval/agent_e2e.py`，再删聊天引用。
 - [ ] 改 `backend/app/services/task_run.py`。普通聊天不再 `begin_turn` 出一条 `kind=turn` 再并行一条 job。一个会话复用同一条打开的循环行。没有打开行时新建一条。
-- [ ] 改 `backend/app/tasks/job_body.py` `_transcript`。用户输入来自会话消息和已消费的收件箱，不再只把 `job.goal` 当作唯一用户句。
+- [ ] 改 `backend/app/tasks/job_body.py` `_request` 和 `_transcript`。统一循环的模型输入保持今天前台回答用的同一套上下文。先走 `_prepare_session_context`、`load_memory_prompt`、`build_context`。把 `answer_history` 里此前的用户句和助手句、`summary_block`、`working_block`、`memory_block` 放进请求。当前用户句来自会话消息和已消费的收件箱。当前循环自己的工具步仍按今天 `_transcript` 的后半段追加。`wire_job_messages` 继续只转发已有消息，系统块必须在调用它之前写进消息列表。
+- [ ] 改循环收尾。助手文本继续由 `commit_job_output` 写入会话消息。循环正常完成且未停止时，调用 `_remember_turn_isolated`，内部仍是 `remember_from_turn`，并且只在 generation 为 `completed` 时写入。同一次收尾调用 `_refresh_context_isolated`，内部仍是 `refresh_session_context`，更新 `sessions.context_summary` 和 `sessions.working_state`。这两处调用从 `chat.py` 1003 到 1028 的现有收尾迁到统一循环收尾，函数本身不改语义。
 - [ ] 改 `backend/app/agents/tools/kb.py`。保持 `kb` 为循环工具。前台 `retrieve_node` 不再为聊天服务。
 - [ ] 改 `frontend/src/services/chatStream.ts` 和 `sessionWatch.ts`。聊天 SSE 与会话事件对齐。停止改为停止该会话的循环行，不再只 abort 前台 turn。
 - [ ] 改 `verification/loop/Loop.tla`、`verification/resume/Resume.tla`。退役或改写 `verification/talk/Talk.tla`、`verification/talk/check.py`、`.github/workflows/talk-tla.yml`。
@@ -440,10 +476,23 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 
 **单循环规则。**
 
-- 会话没有打开循环时，新消息创建循环并派发。
-- 会话已有打开循环时，新消息按第二阶段规则进入 steer 或 follow-up。
+- 会话没有打开循环时，新消息创建循环并派发。这条消息写入 `kind=steer`。
+- 会话已有打开循环时，新消息写入 `kind=steer`。普通聊天发送不写 `kind=followup`。
 - 硬停止把该循环标 `stopped`，并取消未终态调用。
 - 断开 SSE 不停循环。今天 Talk 模型里，断开只停前台 turn。第三阶段没有单独的前台 turn。页面断开后，循环继续，结果写入会话，前端靠 `sessionWatch` 取回。
+- 第二阶段的多作业消费者规则在切换前结束。切换后收件箱只有这一条循环读取。
+
+**上下文与记忆。** 第三阶段退役 `run_agent_workflow` 之后，统一循环必须继续提供今天前台回答已经提供的上下文。
+
+- 此前的用户句和助手句进入 `answer_history`。`_prepare_session_context` 从消息表读取。`build_context` 按现有窗口裁剪。
+- `sessions.context_summary` 进入 `summary_block`。
+- `sessions.working_state` 经 `load_working_state` 进入 `working_block`。
+- `load_memory_prompt` 的长期记忆块进入模型输入。`compose_answer_messages` 或同等组装调用 `inject_system_memory`。
+- 当前循环的工具步接在上述上下文之后。
+- 正常完成的回合调用 `remember_from_turn`。停止或未完成的回合保持今天的跳过条件。
+- 回合收尾调用 `refresh_session_context`。第四阶段的后台压缩继续写 `sessions.context_summary`，覆盖点仍是 `context_summary_upto_message_id`。
+
+这些上下文都能从现有函数保住。计划不删减其中任何一项。
 
 **明确不做。**
 
@@ -456,7 +505,10 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 **你应看到。**
 
 - [ ] 发“你好”不再先打一次分类模型。
-- [ ] 同一会话连续两句，第二句进入同一条循环，或在循环结束后作为 follow-up 开启下一轮。
+- [ ] 同一会话连续两句。循环仍打开时，第二句是 steer。循环已经结束后，第二句再写一条 steer 并启动同一会话的下一次排空。
+- [ ] 同一会话先问一句并得到回答，再发一句指代上一句回答的话。通过条件是第二次模型输入里有上一句助手文本，回答能接上。
+- [ ] 先写入一条长期记忆，再发一句普通问题。通过条件是这次模型输入里有 `load_memory_prompt` 的记忆块。
+- [ ] 一个正常完成的回合结束后，`remember_from_turn` 已跑过，`sessions.context_summary` 或 `sessions.working_state` 按 `refresh_session_context` 的现有条件更新。
 - [ ] 知识库问题由循环里的 `kb` 工具完成，回答仍带引用。
 - [ ] 刷新页面后，未完成的循环继续，页面能接上后续文本。
 
@@ -465,12 +517,17 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - [ ] 聊天入口测试断言没有 `classify_message` 调用。
 - [ ] 同一会话不能插入第二条打开的循环行。
 - [ ] `kb` 工具测试保持现有检索断言。
-- [ ] 运行 `cd backend && python -m pytest tests/test_chat_sse_routing.py tests/test_loop_job.py tests/test_session_inbox.py tests/test_workflow.py -q`。
+- [ ] 统一循环请求测试。第二次请求含上一轮助手句。预置记忆后，请求含记忆块。预置 `context_summary` 和 `working_state` 后，请求含对应块。
+- [ ] 回合完成测试。正常完成后 `remember_from_turn` 被调用，且 `refresh_session_context` 被调用。停止后的回合不写记忆。
+- [ ] 聊天发送测试。空闲发送和忙碌发送写入的收件箱行都是 `steer`。
+- [ ] 运行 `cd backend && python -m pytest tests/test_chat_sse_routing.py tests/test_loop_job.py tests/test_session_inbox.py tests/test_workflow.py tests/test_context_manager.py tests/test_memory_ledger.py -q`。
 - [ ] 运行 loop、resume 的 `check.py`。`talk-tla.yml` 改为跑改写后的模型，或在模型退役后删除该工作流并在 PR 里写明。`verification/talk/check.py` 43 现在要求 `apply_intent` 仍在。
 
 **验证，现场。**
 
 - [ ] 发“你好”。通过条件是有回答，日志里没有分类模型请求。
+- [ ] 同一会话再发“刚才那句你怎么回答的”。通过条件是回答引用上一句助手内容。
+- [ ] 在记忆页写入一条偏好后再提问。通过条件是回答能用上这条偏好，或请求日志里能看到记忆块。
 - [ ] 上传文档后提问。通过条件是回答带引用。
 - [ ] 发一句会出确认卡的日程请求，确认后循环继续。通过条件是确认后 5 秒内继续，且没有第二条前台工作流回答。
 - [ ] 生成过程中刷新页面。通过条件是回来后能看到后续输出或最终回答。
@@ -534,6 +591,7 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - 下一步真正需要缩短上下文时，再等待尚未完成的压缩。
 - 压缩期间若会话又写入了更新的消息，且摘要覆盖点已经落后，丢弃这次结果。
 - 压缩失败只记日志，前台继续用未压缩上下文。
+- 第三阶段已经保住 `refresh_session_context` 和 `sessions.context_summary`。本阶段只把压缩改成后台任务，不重做摘要入口。
 
 **明确不做。**
 
@@ -585,8 +643,8 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 | 阶段 | 可以改 | 不要改 |
 | --- | --- | --- |
 | loop-1 | `llm.py`、`loop_round.py`、`schedule_confirm.py`、`calendar.py`、`mail_entry.py`、`errands.py`、`watchdog_body.py`、`job_body.py`、`config.py`、`repetition_guard.py`、loop 的 TLA 与测试 | 前端、迁移、`chat.py` 的分类入口 |
-| loop-2 | `0029` 迁移、`models.py`、`db.py`、门铃、收件箱、`resume.py`、`chat.py` 的收件箱写入、前端输入和停止、resume 的 TLA | 删除分类器、删除 `run_agent_workflow` |
-| loop-3 | `chat.py`、`dispatch.py`、`workflow.py` 的聊天引用、评测入口、`task_run.py`、`job_body.py` 的转录、前端停止语义、Talk、Loop、Resume 的 TLA | 工具并行、压缩算法 |
+| loop-2 | `0029` 迁移、`models.py`、`db.py`、门铃、收件箱、`resume.py`、`chat.py` 的收件箱写入、`job_body.py` 的单消费者取件、前端输入和停止、resume 的 TLA | 删除分类器、删除 `run_agent_workflow` |
+| loop-3 | `chat.py`、`dispatch.py`、`workflow.py` 的聊天引用、评测入口、`task_run.py`、`job_body.py` 的转录和收尾、`assembler.py`、`memory.py`、`summary.py` 的现有调用、前端停止语义、Talk、Loop、Resume 的 TLA | 工具并行、压缩算法 |
 | loop-4 | `_one_pass` 调度、`0030` 迁移、`job_tools`、`summary.py`、loop 的 TLA | 聊天入口合同 |
 
 ## 13. 本计划尚未证明的事
@@ -596,3 +654,5 @@ Postgres 上给 `session_inbox` 打开与 `task_steps` 相同的行级安全，�
 - DeepSeek 兼容接口是否稳定返回 `finish=length`，要在第一阶段用一次真实超长输出核对。若供应商返回别的结束原因，计划要补映射，不能默默执行截断参数。
 - 第三阶段把断开 SSE 改成不停循环。这会改变今天关掉页面就停前台回答的手感。硬停止仍在。这个产品差别要在第三阶段现场检查里给操作者看。
 - 第二阶段把停止改成停作业。今天停止只停前台 turn。这个差别也要在第二阶段现场检查里给操作者看。
+- 第二阶段多作业时，转向只交给 `generation` 最大的打开作业。今天分类器在多个作业且没有目标时会 `ask`。这个差别要在第二阶段现场检查里给操作者看。
+- 普通聊天发送不写 `followup`。排空规则仍保留这个 `kind`。若以后要加单独的排队动作，另开计划。
