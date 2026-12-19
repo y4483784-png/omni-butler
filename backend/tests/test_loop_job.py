@@ -1140,6 +1140,168 @@ def test_only_the_newest_open_job_reads_the_steer():
     assert first.goal == "first"
 
 
+def test_a_consumed_steer_does_not_enter_a_later_job_transcript():
+    from app.core.db import begin_immediate
+    from app.models.models import SessionInbox
+    from app.services.resume import enqueue_job
+    from app.services.session_doorbell import ring
+    from app.services.session_inbox import enqueue_steer
+
+    user_id, session_id = _pair()
+    seen_a: list[list] = []
+    seen_b: list[list] = []
+
+    def executor_a(messages, _tools):
+        seen_a.append(messages)
+        if len(seen_a) == 1:
+            return _turn(ToolCallSpec("call-a", "kb", "{}"))
+        return _turn(content="done-a", finish="stop")
+
+    def executor_b(messages, _tools):
+        seen_b.append(messages)
+        if len(seen_b) == 1:
+            return _turn(ToolCallSpec("call-b", "kb", "{}"))
+        return _turn(content="done-b", finish="stop")
+
+    def fake_invoke(_name, _ctx, _args):
+        return ToolResult(direct_answer="saw kb")
+
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        enqueue_job(
+            db,
+            user_id=user_id,
+            session_id=session_id,
+            goal="job A goal",
+            dispatch=False,
+        )
+        begin_immediate(db)
+        enqueue_steer(db, user_id=user_id, session_id=session_id, text="STEER-FOR-A")
+        ring(db, session_id)
+        db.commit()
+    finally:
+        db.close()
+
+    set_executor(executor_a)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _dispatch(user_id, session_id)
+    assert any(
+        item.get("role") == "user" and item.get("content") == "STEER-FOR-A"
+        for messages in seen_a
+        for item in messages
+    )
+    db = SessionLocal()
+    try:
+        job_a = (
+            db.query(TaskRun)
+            .filter(TaskRun.session_id == session_id, TaskRun.kind == "job", TaskRun.goal == "job A goal")
+            .one()
+        )
+        row = db.query(SessionInbox).filter(SessionInbox.session_id == session_id).one()
+        assert job_a.status == "completed"
+        assert row.status == "consumed"
+        assert row.text == "STEER-FOR-A"
+    finally:
+        db.close()
+
+    set_executor(executor_b)
+    with patch("app.agents.harness.gateway.invoke", fake_invoke):
+        _deliver(user_id, session_id, "job B unrelated later goal")
+    assert seen_b
+    leaked = [
+        item.get("content")
+        for messages in seen_b
+        for item in messages
+        if item.get("role") == "user" and item.get("content") == "STEER-FOR-A"
+    ]
+    assert leaked == []
+    first_user = next(item.get("content") for item in seen_b[0] if item.get("role") == "user")
+    assert first_user == "job B unrelated later goal"
+
+
+def test_a_steer_wakes_the_newest_open_job_when_the_older_job_is_targeted():
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.models import SessionInbox
+    from app.services.resume import enqueue_job
+    from app.services import task_run
+
+    user_id, session_id = _pair()
+    seen: dict[str, list[list]] = {}
+
+    def executor(messages, _tools):
+        goal = messages[0]["content"]
+        seen.setdefault(str(goal), []).append(messages)
+        return _turn(content="done", finish="stop")
+
+    set_executor(executor)
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        older_id = enqueue_job(
+            db,
+            user_id=user_id,
+            session_id=session_id,
+            goal="older job",
+            dispatch=False,
+        )
+        newer_id = enqueue_job(
+            db,
+            user_id=user_id,
+            session_id=session_id,
+            goal="newer job",
+            dispatch=False,
+        )
+        older = db.get(TaskRun, older_id)
+        newer = db.get(TaskRun, newer_id)
+        assert older is not None and newer is not None
+        older.exec_token = "older-live"
+        older.exec_epoch = 1
+        older.hold_until = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)
+        db.commit()
+        older_generation = int(older.generation)
+    finally:
+        db.close()
+
+    db = SessionLocal()
+    try:
+        set_rls_context(db, user_id)
+        applied = task_run.apply_intent(
+            db,
+            user_id=user_id,
+            generation=older_generation,
+            text="STEER-FOR-NEW",
+            web="allow",
+            web_constraint_message_id=None,
+        )
+    finally:
+        db.close()
+    assert applied.applied is True
+    newer_seen = seen.get("newer job") or []
+    assert newer_seen, "newer job was not woken"
+    assert any(
+        item.get("role") == "user" and item.get("content") == "STEER-FOR-NEW"
+        for item in newer_seen[0]
+    )
+    older_seen = seen.get("older job") or []
+    assert not any(
+        item.get("role") == "user" and item.get("content") == "STEER-FOR-NEW"
+        for messages in older_seen
+        for item in messages
+    )
+    db = SessionLocal()
+    try:
+        newer = db.get(TaskRun, newer_id)
+        row = db.query(SessionInbox).filter(SessionInbox.session_id == session_id).one()
+        assert newer is not None
+        assert newer.status == "completed"
+        assert row.status == "consumed"
+        assert row.text == "STEER-FOR-NEW"
+    finally:
+        db.close()
+
+
 def test_stop_withdraws_unconsumed_steers(plain_client: TestClient):
     from app.core.db import begin_immediate
     from app.models.models import SessionInbox

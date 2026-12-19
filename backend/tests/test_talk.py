@@ -528,7 +528,9 @@ def test_waiting_person_apply_intent_stays_waiting():
         db.close()
     assert applied.applied is True
     current = task_run.get(user_id=user_id, generation=job.generation)
-    assert current.status == "running"
+    assert current.status == "waiting_person"
+    assert current.exec_token is None
+    assert current.continuation_due is True
     assert current.goal == "ask"
     assert _inbox_texts(session_id) == ["thanks"]
 
