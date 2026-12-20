@@ -1,0 +1,68 @@
+---
+title: "基本工具总流程"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 领活
+    lg2: 确认
+    lg3: 执行
+    lg4: 结果
+    lg5: 旁边
+  }
+  class lg0 blue
+  class lg1 teal
+  class lg2 purple
+  class lg3 yellow
+  class lg4 tan
+  class lg5 orange
+  s0: 模型调用
+  s1: 先出确认卡
+  s2: 没有桌面
+  s3: 不询问 等工人
+  s4: 参数不合格
+  s5: 交接被拒
+  s6: 只读被取消
+  s7: 工人开始
+  s8: 写入不重做
+  s9: 路径被拒
+  s10: 工人正在做
+  s11: 模型看到结果
+  s12: 只读再做一次
+  s13: 结果丢失
+  s14: 再读后看到结果
+  s15: 再点不再做
+  [*] --> s0
+  s0 --> s4: 参数不合格 不开确认卡
+  s0 --> s5: 交接被拒 不开确认卡
+  s0 --> s2: 没有登记的桌面
+  s0 --> s1: 会改动 先问人
+  s0 --> s3: 只读 不询问
+  s1 --> s7: 人确认 工人用自己的登记
+  s3 --> s6: 新消息取消只读
+  s3 --> s7: 常驻工人领走
+  s7 --> s9: 路径不行 不执行
+  s7 --> s10: 开始执行
+  s7 --> s8: 还没做完就崩溃 不重做 [会改动的工具]
+  s10 --> s11: 做完 结果回到模型
+  s10 --> s12: 只读做到一半崩溃
+  s10 --> s8: 做到一半崩溃 不重做 [会改动的工具]
+  s11 --> s15: 再点一次 不再执行 [会改动的工具]
+  s12 --> s13: 再崩溃 结果丢失
+  s12 --> s14: 再读一次 看到结果
+  class s0 blue
+  class s1 purple
+  class s2 orange
+  class s3 teal
+  class s4 orange
+  class s5 orange
+  class s6 orange
+  class s7 yellow
+  class s8 orange
+  class s9 orange
+  class s10 yellow
+  class s11 tan
+  class s12 orange
+  class s13 orange
+  class s14 tan
+  class s15 orange

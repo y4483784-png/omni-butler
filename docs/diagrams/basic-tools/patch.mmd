@@ -1,0 +1,50 @@
+---
+title: "patch 每次确认"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 确认
+    lg2: 执行
+    lg3: 结果
+    lg4: 旁边
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 yellow
+  class lg3 tan
+  class lg4 orange
+  s0: 模型要打补丁
+  s1: 确认卡
+  s2: 没有桌面
+  s3: 这台电脑已武装
+  s4: 补丁路径被拒
+  s5: 崩溃不重做
+  s6: 路径在范围外
+  s7: 受保护文件不写
+  s8: 正在打补丁
+  s9: 模型看到结果
+  s10: 再点不再改
+  [*] --> s0
+  s0 --> s2: 没有登记的桌面
+  s0 --> s1: 先问人 卡上没有设备号
+  s1 --> s3: 人确认 工人用自己的登记
+  s3 --> s4: 补丁里每个路径都要过
+  s3 --> s5: 还没改完就崩溃 不重做
+  s3 --> s7: 受保护文件仍拒绝
+  s3 --> s8: 路径都通过才改一次
+  s3 --> s6: 白名单挡下范围外路径
+  s8 --> s9: 真实结果回到模型
+  s8 --> s5: 改到一半崩溃 不重做
+  s9 --> s10: 再点一次不再改
+  class s0 blue
+  class s1 purple
+  class s2 orange
+  class s3 yellow
+  class s4 orange
+  class s5 orange
+  class s6 orange
+  class s7 orange
+  class s8 yellow
+  class s9 tan
+  class s10 orange

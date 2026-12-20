@@ -1,0 +1,33 @@
+---
+title: "常驻工人接手确认"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: 开始
+    lg1: 执行
+    lg2: 结果
+    lg3: 旁边
+  }
+  class lg0 blue
+  class lg1 yellow
+  class lg2 tan
+  class lg3 orange
+  s0: 桌面启动
+  s1: 常驻工人在等
+  s2: 确认交给这个工人
+  s3: 旧确认程序已删除
+  s4: 只读也由它领
+  s5: 做完继续等 不退出
+  [*] --> s0
+  s0 --> s1: 只启动一个工人
+  s1 --> s2: 人点确认 不另开进程
+  s1 --> s3: 找不到会退出的旧程序
+  s1 --> s4: 只读任务也是这个工人
+  s2 --> s5: 做完继续等 不退出
+  s4 --> s5: 领完继续等 不退出
+  class s0 blue
+  class s1 yellow
+  class s2 yellow
+  class s3 orange
+  class s4 yellow
+  class s5 tan
